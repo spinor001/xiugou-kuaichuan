@@ -1,0 +1,33 @@
+name: Publish signed Android v1.1.0
+on:
+  push:
+    branches: [android-v1.1.0]
+    paths: ['.github/workflows/publish-1.1.0.yml']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify signed binary
+        run: |
+          echo '1ac078e5da244756071afdf2b74b639898557826d8a613ee1c14a5920fe0dad1  xiugou-1.1.0.apk' | sha256sum -c -
+          sha256sum -c SHA256SUMS
+      - name: Publish Android package with the corresponding source tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v1.1.0 xiugou-1.1.0.apk SHA256SUMS \
+            --target 72908456a2498f9b0f674fd503852a37c4e239a2 --latest \
+            --title '修狗快传 v1.1.0 · Android 多线程与 BT 下载' \
+            --notes '适用于 Android 10 及以上，可覆盖安装 v1.0.0。
+
+          - HTTP(S) 直链和公开 X 视频支持单连接或 4、8、16 路并发，默认 8 路。服务器不支持分段时回退到单连接。
+          - 支持磁力链接、在线 .torrent 和本地种子。BT 下载会上传并对节点公开 IP，完成后停止做种。
+          - 支持后台任务、实时速度、进度与取消。请预留临时存储空间。
+
+          已在 Android 14 x86_64 模拟器验证升级及五种下载路径，未进行 ARM 真机测试。'
