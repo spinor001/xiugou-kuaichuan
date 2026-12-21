@@ -1,0 +1,12 @@
+.venv/
+.deps/
+.data/
+__pycache__/
+dist/
+*.jks
+*.p12
+*.keystore
+*.apk
+*.idsig
+local.properties
+.env

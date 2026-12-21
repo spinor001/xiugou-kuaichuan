@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>修狗快传</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#18243b;font:15px/1.55 system-ui,sans-serif}main{width:min(940px,92%);margin:42px auto}
+header,nav,.row,.group,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,nav,.row,footer{justify-content:space-between}
+h1,h2,p{margin:0}h1{font-size:24px;letter-spacing:1px}h2{font-size:18px}small,footer,.muted{color:#67758b;font-size:13px}
+section,article{background:white;border:1px solid #e0e6f0;border-radius:18px;padding:22px;margin:20px 0;box-shadow:0 4px 15px #233b6605}
+textarea,button,select{font:inherit;color:inherit;border-radius:10px;border:1px solid #dee4ed;background:white;padding:9px 14px}
+textarea{display:block;resize:vertical;width:100%;margin:14px 0 17px;padding:15px;background:#f8fafd;min-height:95px}
+button,select{cursor:pointer;font-size:14px;font-weight:500}button:hover,select:hover{background:#edf3ff;color:#214fd8}
+.primary{color:white;background:#285bea;border:0;padding:12px 28px;font-weight:650}.primary:hover{background:#1546cc;color:white}
+nav{margin:36px 0 12px}article{margin:10px 0}b{overflow-wrap:anywhere}strong{color:#2558dc;font-variant-numeric:tabular-nums;font-size:20px}
+.tag{color:#244fc8;background:#edf3ff;border-radius:7px;padding:4px 10px;font-size:12px;font-weight:bold}
+.track{margin:16px 0 10px;background:#edf1f6;height:6px;border-radius:6px;overflow:hidden}.track div{height:100%;background:#3669f5;transition:width .4s}.finished div{background:#12a37d}
+.error{color:#bd3939;overflow-wrap:anywhere;font-size:13px}footer{margin-top:28px;overflow-wrap:anywhere}.empty{text-align:center;padding:50px 10px;color:#718099}
+#notice{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#21304b;color:white;padding:12px 20px;border-radius:12px;max-width:90%}
+@media(max-width:600px){main{margin:20px auto}section,article{padding:15px}.primary{width:100%}.group{gap:7px}select,button{padding:8px}h1{font-size:21px}}
+</style>
+<main>
+<header><div class="group"><svg width="46" height="46" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="14" fill="#285bea"/><path fill="white" d="M8 26L11 10Q12 7 21 15H27Q36 7 37 10L40 26Q41 39 24 39T8 26"/><g fill="#173981"><circle cx="17" cy="24" r="2"/><circle cx="31" cy="24" r="2"/><path d="M20 28Q24 26 28 28L24 32Z"/></g><path d="M22 33Q24 40 26 33" fill="#fa8294"/></svg><h1>修狗快传</h1></div><div><small>总下载速度　</small><strong id="speed">0 B/s</strong></div></header>
+<section>
+<div class="row"><h2>新建下载</h2><small>HTTP(S) · FTP · 磁力 · BT · HLS · DASH · X</small></div>
+<textarea id="links" aria-label="下载链接" placeholder="粘贴下载链接，每行一个。其他视频站点请选择「视频网页」"></textarea>
+<div class="row"><div class="group">
+<select id="mode" aria-label="资源类型"><option value="auto">自动识别</option><option value="file">文件直链</option><option value="video">视频网页</option></select>
+<select id="count" aria-label="并发上限"><option value="16">16 路并发</option><option value="8">8 路并发</option><option value="4">4 路并发</option><option value="1">单连接</option></select>
+</div><button class="primary" data-op="add">↓　开始下载</button></div>
+</section>
+<nav><div class="group"><h2>下载任务</h2><span id="total" class="tag">0</span></div><div class="group"><button data-op="resume">全部继续</button><button data-op="pause">全部暂停</button></div></nav>
+<div id="tasks"></div>
+<footer><span id="path"></span><button data-op="open">打开下载目录</button></footer>
+<p class="muted">同时下载最多 3 个任务。移除记录会保留文件。BT 下载期间会向其他节点上传数据。</p>
+</main><div id="notice" hidden role="alert"></div>
+<script>
+const $=id=>document.getElementById(id)
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+const units=['B','KiB','MiB','GiB','TiB']
+function bytes(n){let i=0;while(n>=1024&&i<4){n/=1024;i++}return n.toFixed(i?2:0)+' '+units[i]}
+const labels={queued:'排队中',active:'下载中',stopping:'正在暂停',paused:'已暂停',failed:'失败',finished:'已完成'}
+function card(j){
+ const pct=j.state==='finished'?100:j.size?Math.min(99.9,100*j.done/j.size):0
+ const action=(op,label)=>'<button data-id="'+j.id+'" data-op="'+op+'">'+label+'</button>'
+ let buttons=''
+ if(['queued','active'].includes(j.state))buttons=action('pause','暂停')
+ if(['failed','paused'].includes(j.state))buttons=action('resume',j.state==='failed'?'重试':'继续')
+ if(j.state==='finished')buttons=action('open','打开目录')
+ if(['finished','paused','failed'].includes(j.state))buttons+=action('remove','移除记录')
+ let detail=labels[j.state]
+ if(j.state==='active')detail+='　'+bytes(j.speed)+'/s'+(j.peers?' · '+j.peers+' 连接':'')
+ if(j.state==='finished'&&j.elapsed)detail+=' · 本次用时 '+j.elapsed.toFixed(2)+' 秒'
+ if(j.state==='finished'&&j.seconds&&!j.resumed&&j.kind==='X')detail+=' · 传输均速 '+(j.size/j.seconds/1e6).toFixed(2)+' MB/s'
+ if(j.resolution)detail+=' · '+esc(j.resolution)
+ return '<article><div class="row"><div class="group"><span class="tag">'+esc(j.kind)+'</span><b>'+esc(j.name)+'</b></div><div class="group">'+buttons+'</div></div><div class="track '+j.state+'"><div style="width:'+pct+'%"></div></div><div class="row"><small>'+detail+'</small><small>'+bytes(j.done)+(j.size?' / '+bytes(j.size)+'　'+pct.toFixed(1)+'%':'')+'</small></div><p class="error">'+esc(j.error)+'</p></article>'
+}
+let timer
+function notify(msg){$('notice').textContent=msg;$('notice').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('notice').hidden=true,4500)}
+async function api(body){
+ const res=await fetch('/api',{method:'POST',headers:{'X-Token':'__TOKEN__','Content-Type':'application/json'},body:JSON.stringify(body)})
+ if(res.status===403)throw Error('服务已重启，请刷新页面')
+ const data=await res.json()
+ if(!res.ok)throw Error(data.error)
+ return data
+}
+async function refresh(){
+ try{
+ const {jobs,path}=await api({op:'list'})
+ $('speed').textContent=bytes(jobs.reduce((n,j)=>n+j.speed,0))+'/s'
+ $('total').textContent=jobs.length
+ $('path').textContent=path
+ const html=jobs.reverse().map(card).join('')||'<article class="empty">还没有任务，粘贴链接开始下载</article>'
+ if($('tasks').innerHTML!==html)$('tasks').innerHTML=html
+ }catch(e){notify(e.message)}
+}
+document.addEventListener('click',async e=>{
+ const {op,id}=e.target.dataset
+ if(!op)return
+ e.target.disabled=true
+ try{
+ await api({op,id,...(op==='add'?{urls:$('links').value,count:+$('count').value,mode:$('mode').value}:{})})
+ if(op==='add')$('links').value=''
+ await refresh()
+ }catch(err){notify(err.message)}finally{e.target.disabled=false}
+})
+refresh();setInterval(refresh,1000)
+</script></html>
