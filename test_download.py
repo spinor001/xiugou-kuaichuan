@@ -115,6 +115,13 @@ class TestDownload(unittest.TestCase):
         output = app.DEST / job["id"] / job["name"]
         subprocess.run([ff, "-v", "error", "-xerror", "-i", str(output), "-f", "null", "-"], check=True)
 
+    def test_concurrency_limits(self):
+        for count in (1, 4, 8, 16, 32, 64, 128):
+            self.assertIn(count, app.CONCURRENCY)
+        with self.assertRaises(ValueError):
+            with app.lock:
+                app.action(dict(op="add", urls=self.url, mode="auto", count=256))
+
     def test_formats(self):
         for url, kind in [("magnet:?xt=urn:btih:abc","BT"), ("https://example.org/a.mpD","视频"),
                           ("ftp://example.org/a","FTP"), ("https://example.org/a.torrent","BT")]:

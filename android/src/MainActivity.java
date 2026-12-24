@@ -58,7 +58,7 @@ public class MainActivity extends Activity {
         LinearLayout options=new LinearLayout(this);
         threads=new Spinner(this);
         threads.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,
-            new String[]{"单连接","4 路加速","8 路加速","16 路加速"}));
+            new String[]{"单连接","4 路加速","8 路加速","16 路加速","32 路加速","64 路加速","128 路加速"}));
         threads.setSelection(2);
         options.addView(threads,new LinearLayout.LayoutParams(0,dp(52),1));
         options.addView(button("选择 BT 种子",false,v->{
@@ -142,7 +142,7 @@ public class MainActivity extends Activity {
                 if(name.startsWith("."))name="download"+name;
             }
             Intent job=new Intent(this,DownloadService.class).putExtra("url",url).putExtra("name",name)
-                .putExtra("count",new int[]{1,4,8,16}[threads.getSelectedItemPosition()]).putExtra("bt",bt);
+                .putExtra("count",new int[]{1,4,8,16,32,64,128}[threads.getSelectedItemPosition()]).putExtra("bt",bt);
             if(url.startsWith("content:"))job.setData(u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             try{startForegroundService(job);n++;}catch(RuntimeException e){message.setText("系统阻止后台下载，请重新打开应用");return;}
         }
