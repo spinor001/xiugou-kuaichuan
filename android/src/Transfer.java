@@ -87,7 +87,8 @@ final class Transfer {
                 validator=probe.getHeaderField("ETag");
                 if(validator==null||validator.startsWith("W/"))validator=probe.getHeaderField("Last-Modified");
             }catch(IOException ex){total=0;}finally{close(probe);}
-            int n=(int)Math.min(count,total/(512*1024));\n            // Avoid creating more workers than the payload can feed (512 KiB minimum per range).
+            int n=(int)Math.min(count,total/(512*1024));
+            // Avoid creating more workers than the payload can feed (512 KiB minimum per range).
             if(n>1){
                 try{parallel(url,file,n,validator);return;}
                 catch(ExecutionException ignored){check();}
