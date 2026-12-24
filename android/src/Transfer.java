@@ -78,6 +78,7 @@ final class Transfer {
         }
     }
     void download(String url,File file,int count)throws Exception{
+        count=Math.max(1,Math.min(count,128));
         phase="检测分段支持";
         String validator=null;
         if(count>1){
