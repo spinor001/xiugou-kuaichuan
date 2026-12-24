@@ -1,5 +1,7 @@
 # 修狗快传
 
+[Android 安装说明](#android-版) · [Linux 桌面版安装说明](#linux-桌面版) · [全部发布版本](https://github.com/spinor001/xiugou-kuaichuan/releases)
+
 ## Android 版
 
 [下载 v1.1.0 签名 APK](https://raw.githubusercontent.com/spinor001/xiugou-kuaichuan/android-v1.1.0/xiugou-1.1.0.apk) · [SHA-256 校验文件](https://raw.githubusercontent.com/spinor001/xiugou-kuaichuan/android-v1.1.0/SHA256SUMS)
@@ -26,13 +28,44 @@
 
 ## Linux 桌面版
 
-在 Linux 桌面运行 `./run.sh`，打开 [本地界面](http://127.0.0.1:17668/)。首次运行会用 Python 3 创建虚拟环境并安装依赖。已在 Ubuntu x86-64、Python 3.14 下验证。
+### Ubuntu 安装（amd64）
+
+[下载 v1.1.0 DEB 安装包](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.1.0/xiugou-kuaichuan-v1.1.0-amd64.deb) · [下载 Linux SHA-256 校验文件](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.1.0/SHA256SUMS-linux)
+
+已在 Ubuntu 22.04 x86-64 桌面验证。包内附带独立的 Python 3.12、aria2 和 yt-dlp，APT 会按需安装 FFmpeg 等系统依赖。将两个文件保存到同一目录，在该目录打开终端，运行以下命令。校验通过后才会安装。
+
+```bash
+sha256sum -c SHA256SUMS-linux && sudo apt install ./xiugou-kuaichuan-v1.1.0-amd64.deb
+```
+
+安装后在应用菜单搜索「修狗快传」，或运行 `xiugou-kuaichuan`。启动器会启动当前用户的服务并打开 [本地界面](http://127.0.0.1:17668/)。如需登录后直接访问该地址，可开启自动启动。
+
+```bash
+systemctl --user enable --now xiugou-kuaichuan.service
+```
+
+如果浏览器提示连接失败，运行 `systemctl --user start xiugou-kuaichuan.service` 后刷新页面。仍无法访问时，用 `journalctl --user -u xiugou-kuaichuan.service -n 30` 查看日志。
+
+DEB 版将任务记录保存在 `~/.local/share/xiugou-kuaichuan/jobs.json`。从源码版切换时，请先停止旧服务，避免占用同一端口。安装包不会自动迁移旧记录。
+
+卸载时先停止当前用户的服务。以下命令会保留下载文件和个人任务记录。
+
+```bash
+systemctl --user disable --now xiugou-kuaichuan.service
+sudo apt remove xiugou-kuaichuan
+```
+
+### 从源码运行
+
+在仓库根目录运行 `./run.sh`，打开 [本地界面](http://127.0.0.1:17668/)。首次运行会用 Python 3 创建虚拟环境并安装依赖。已在 Ubuntu x86-64、Python 3.14 下验证。
+
+### 下载与保存
 
 每行粘贴一个地址。最多同时下载 3 个任务，每个任务可选 1、4、8 或 16 路。HTTP 分段和续传依赖服务器支持 Range。暂停会通知下载进程保存进度，重启后未完成的任务需要点击继续。
 
 - 自动识别 HTTP(S)、FTP、磁力链接、在线 .torrent、.meta4、.metalink、.m3u8、.mpd 和 X 帖子。可解码包含受支持地址的常规 thunder:// 链接。BT 下载期间会上传，完成后停止做种。
 - X 自动模式选择最高分辨率的音视频合一 HTTPS MP4。若无此格式，可切换到视频网页模式，使用 yt-dlp 的格式选择。其他支持的视频网站也使用该模式。登录受限内容、DRM 和私有加速网络不在支持范围内。
-- 默认保存到 ~/Downloads/修狗快传/ 下的独立任务目录。移除记录保留文件。任务原始链接保存在本机 .data/jobs.json 中，含临时凭证的地址请谨慎处理。仅下载可信、获授权的资源。
+- 默认保存到 ~/Downloads/修狗快传/ 下的独立任务目录。移除记录保留文件。任务记录包含原始链接（源码版默认保存在 `.data/jobs.json`），含临时凭证的地址请谨慎处理。仅下载可信、获授权的资源。
 - 环境变量 DOG_PORT、DOG_DATA 和 DOG_DOWNLOADS 分别调整端口、状态目录和下载目录。服务仅监听本机。关闭浏览器不会停止后台下载。
 
 ## 验证
