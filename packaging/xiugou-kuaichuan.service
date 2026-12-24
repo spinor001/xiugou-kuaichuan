@@ -1,0 +1,13 @@
+[Unit]
+Description=修狗快传
+[Service]
+WorkingDirectory=/usr/lib/xiugou-kuaichuan
+Environment=DOG_DATA=%h/.local/share/xiugou-kuaichuan PYTHONNOUSERSITE=1 PYTHONSAFEPATH=1 PYTHONDONTWRITEBYTECODE=1
+UnsetEnvironment=PYTHONPATH PYTHONHOME
+ExecStart=/usr/lib/xiugou-kuaichuan/bin/python3.12 /usr/lib/xiugou-kuaichuan/app.py --no-browser
+KillMode=mixed
+UMask=0077
+Restart=on-failure
+RestartSec=3
+[Install]
+WantedBy=default.target

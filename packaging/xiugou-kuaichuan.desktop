@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=修狗快传
+Exec=/usr/bin/xiugou-kuaichuan
+Icon=folder-download
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=xiugou;kuaichuan;下载;

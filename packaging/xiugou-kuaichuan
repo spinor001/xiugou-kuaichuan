@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+systemctl --user daemon-reload
+systemctl --user start xiugou-kuaichuan.service
+url=http://127.0.0.1:17668/
+for i in $(seq 1 50); do
+    if curl --noproxy '*' -fs "$url" | grep -q '修狗快传'; then
+        exec xdg-open "$url"
+    fi
+    sleep 0.1
+done
+notify-send '修狗快传' '启动失败，请检查本机端口 17668 和服务日志'
+exit 1
