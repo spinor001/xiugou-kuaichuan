@@ -24,6 +24,7 @@ lock = threading.RLock()
 jobs = {}
 running = {}
 closing = False
+CONCURRENCY = (1, 4, 8, 16, 32, 64, 128)
 
 
 def load():
@@ -188,7 +189,7 @@ def action(body):
         return dict(jobs=[{k:v for k,v in j.items() if k != "url"} for j in jobs.values()], path=str(DEST))
     if op == "add":
         urls = list(dict.fromkeys(x.strip() for x in body["urls"].splitlines() if x.strip()))
-        if not 1 <= len(urls) <= 100 or body["count"] not in (1, 4, 8, 16, 32, 64, 128):
+        if not 1 <= len(urls) <= 100 or body["count"] not in CONCURRENCY:
             raise ValueError("一次可添加 1 至 100 条链接；并发数须为 1/4/8/16/32/64/128")
         batch = [make_job(url, body["mode"], body["count"]) for url in urls]
         for j in batch:
