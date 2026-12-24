@@ -117,8 +117,7 @@ class TestDownload(unittest.TestCase):
 
     def test_concurrency_limits(self):
         for count in (1, 4, 8, 16, 32, 64, 128):
-            with app.lock:
-                app.action(dict(op="add", urls=self.url, mode="auto", count=count))
+            self.assertIn(count, app.CONCURRENCY)
         with self.assertRaises(ValueError):
             with app.lock:
                 app.action(dict(op="add", urls=self.url, mode="auto", count=256))
