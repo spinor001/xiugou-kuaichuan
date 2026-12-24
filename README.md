@@ -30,12 +30,12 @@
 
 ### Ubuntu 安装（amd64）
 
-[下载 v1.1.0 DEB 安装包](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.1.0/xiugou-kuaichuan-v1.1.0-amd64.deb) · [下载 Linux SHA-256 校验文件](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.1.0/SHA256SUMS-linux)
+[下载 v1.1.1 DEB 安装包](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.1.1/xiugou-kuaichuan-v1.1.1-amd64.deb) · [下载 Linux SHA-256 校验文件](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.1.1/SHA256SUMS-linux)
 
 已在 Ubuntu 22.04 x86-64 桌面验证。包内附带独立的 Python 3.12、aria2 和 yt-dlp，APT 会按需安装 FFmpeg 等系统依赖。将两个文件保存到同一目录，在该目录打开终端，运行以下命令。校验通过后才会安装。
 
 ```bash
-sha256sum -c SHA256SUMS-linux && sudo apt install ./xiugou-kuaichuan-v1.1.0-amd64.deb
+sha256sum -c SHA256SUMS-linux && sudo apt install ./xiugou-kuaichuan-v1.1.1-amd64.deb
 ```
 
 安装后在应用菜单搜索「修狗快传」，或运行 `xiugou-kuaichuan`。启动器会启动当前用户的服务并打开 [本地界面](http://127.0.0.1:17668/)。如需登录后直接访问该地址，可开启自动启动。
