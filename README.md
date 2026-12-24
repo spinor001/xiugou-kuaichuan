@@ -55,6 +55,31 @@ systemctl --user disable --now xiugou-kuaichuan.service
 sudo apt remove xiugou-kuaichuan
 ```
 
+### 构建与自动发版
+
+从包含打包脚本和工作流的提交发布 GitHub Release（含预发布）时，[Linux DEB](https://github.com/spinor001/xiugou-kuaichuan/actions/workflows/linux-deb.yml) 会在 Ubuntu 22.04 上构建 amd64 包，解包运行下载测试，全部通过后向同一 Release 添加 `xiugou-kuaichuan-<标签>-amd64.deb` 和 `SHA256SUMS-linux`。已有同名附件不会被覆盖。标签请使用 `v1.2.0` 或 `v1.2.0-rc.1` 这样的版本号。仅推送标签或保存草稿不会触发上传。
+
+- 试打包时，在 Actions → Linux DEB → Run workflow 选择分支。测试包保存在该次运行的 `linux-amd64` 附件中，保留 14 天，不修改 Release。
+- 如果其他工作流用内置 `GITHUB_TOKEN` 创建 Release，[GitHub 不会自动触发下游发布事件](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)。请在创建 Release 成功后调用可复用工作流，传入对应标签。例如，创建 Release 的任务名为 `release` 且当前运行由版本标签触发时，在同级 `jobs` 下增加以下任务。
+
+```yaml
+linux:
+  needs: release
+  permissions:
+    contents: write
+  uses: ./.github/workflows/linux-deb.yml
+  with:
+    tag: ${{ github.ref_name }}
+```
+
+本地构建需要 Ubuntu amd64、`uv`（CI 使用 0.14.0）、`dpkg-deb`、`desktop-file-utils` 和 FFmpeg。在仓库根目录运行以下命令，产物位于 `dist/linux/`。升级依赖时同步更新 `packaging/requirements-amd64.txt` 中的版本和 wheel 校验值。
+
+```bash
+uv python install 3.12.16
+./packaging/build-deb.sh v1.2.0
+./packaging/test-deb.sh v1.2.0
+```
+
 ### 从源码运行
 
 在仓库根目录运行 `./run.sh`，打开 [本地界面](http://127.0.0.1:17668/)。首次运行会用 Python 3 创建虚拟环境并安装依赖。已在 Ubuntu x86-64、Python 3.14 下验证。
