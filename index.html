@@ -21,9 +21,11 @@ nav{margin:36px 0 12px}article{margin:10px 0}b{overflow-wrap:anywhere}strong{col
 <header><div class="group"><svg width="46" height="46" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="14" fill="#285bea"/><path fill="white" d="M8 26L11 10Q12 7 21 15H27Q36 7 37 10L40 26Q41 39 24 39T8 26"/><g fill="#173981"><circle cx="17" cy="24" r="2"/><circle cx="31" cy="24" r="2"/><path d="M20 28Q24 26 28 28L24 32Z"/></g><path d="M22 33Q24 40 26 33" fill="#fa8294"/></svg><h1>修狗快传</h1></div><div><small>总下载速度　</small><strong id="speed">0 B/s</strong></div></header>
 <section>
 <div class="row"><h2>新建下载</h2><small>HTTP(S) · FTP · 磁力 · BT · HLS · DASH · X</small></div>
-<textarea id="links" aria-label="下载链接" placeholder="粘贴下载链接，每行一个。其他视频站点请选择「视频网页」"></textarea>
+<textarea id="links" aria-label="下载链接" placeholder="粘贴文件直链或 X 帖子链接，每行一个。其他视频站点请选择「视频网页」"></textarea>
+<p class="muted" style="margin-bottom:14px">公开 X 帖子默认下载全部媒体，带 /photo/N 或 /video/N 只下载第 N 项。解析时会把作者和帖子编号发送给第三方 FxTwitter。</p>
 <div class="row"><div class="group">
 <select id="mode" aria-label="资源类型"><option value="auto">自动识别</option><option value="file">文件直链</option><option value="video">视频网页</option></select>
+<label><input type="checkbox" id="gif" checked> X 动图另存 GIF（≤30 秒），保留 MP4</label>
 <select id="count" aria-label="并发上限"><option value="16">16 路并发</option><option value="8">8 路并发</option><option value="4">4 路并发</option><option value="1">单连接</option></select>
 </div><button class="primary" data-op="add">↓　开始下载</button></div>
 </section>
@@ -47,9 +49,11 @@ function card(j){
  if(j.state==='finished')buttons=action('open','打开目录')
  if(['finished','paused','failed'].includes(j.state))buttons+=action('remove','移除记录')
  let detail=labels[j.state]
- if(j.state==='active')detail+='　'+bytes(j.speed)+'/s'+(j.peers?' · '+j.peers+' 连接':'')
+ if(j.state==='active'&&j.converting)detail='正在另存 GIF'
+ else if(j.state==='active')detail+='　'+bytes(j.speed)+'/s'+(j.peers?' · '+j.peers+' 连接':'')
  if(j.state==='finished'&&j.elapsed)detail+=' · 本次用时 '+j.elapsed.toFixed(2)+' 秒'
- if(j.state==='finished'&&j.seconds&&!j.resumed&&j.kind==='X')detail+=' · 传输均速 '+(j.size/j.seconds/1e6).toFixed(2)+' MB/s'
+ if(j.state==='finished'&&j.seconds&&!j.resumed&&j.kind==='X'&&!j.gif)detail+=' · 传输均速 '+(j.size/j.seconds/1e6).toFixed(2)+' MB/s'
+ if(j.warning)detail+=' · '+esc(j.warning)
  if(j.resolution)detail+=' · '+esc(j.resolution)
  return '<article><div class="row"><div class="group"><span class="tag">'+esc(j.kind)+'</span><b>'+esc(j.name)+'</b></div><div class="group">'+buttons+'</div></div><div class="track '+j.state+'"><div style="width:'+pct+'%"></div></div><div class="row"><small>'+detail+'</small><small>'+bytes(j.done)+(j.size?' / '+bytes(j.size)+'　'+pct.toFixed(1)+'%':'')+'</small></div><p class="error">'+esc(j.error)+'</p></article>'
 }
@@ -77,7 +81,7 @@ document.addEventListener('click',async e=>{
  if(!op)return
  e.target.disabled=true
  try{
- await api({op,id,...(op==='add'?{urls:$('links').value,count:+$('count').value,mode:$('mode').value}:{})})
+ await api({op,id,...(op==='add'?{urls:$('links').value,count:+$('count').value,mode:$('mode').value,gif:$('gif').checked}:{})})
  if(op==='add')$('links').value=''
  await refresh()
  }catch(err){notify(err.message)}finally{e.target.disabled=false}

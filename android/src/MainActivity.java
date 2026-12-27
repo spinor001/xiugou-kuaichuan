@@ -15,7 +15,8 @@ import org.json.*;
 
 public class MainActivity extends Activity {
     private static final int BLUE=0xff285bea, INK=0xff162440, GREY=0xff526783;
-    static final Pattern POST=Pattern.compile("https?://(?:www\\.|mobile\\.)?(?:x|twitter)\\.com/([a-zA-Z0-9_]+)/status/(\\d+)(?:/video/(\\d+))?/?(?:[?#].*)?",Pattern.CASE_INSENSITIVE);
+    static final Pattern POST=XMedia.POST;
+    private CheckBox gif;
     private final Handler timer=new Handler(Looper.getMainLooper());
     private final Runnable tick=new Runnable(){public void run(){refresh();timer.postDelayed(this,1500);}};
     private LinearLayout list;
@@ -46,12 +47,12 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BLUE);
         ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(0xfff4f6fb);
         LinearLayout root=column();root.setPadding(dp(20),dp(20),dp(20),dp(36));scroll.addView(root);
-        TextView title=text("  修狗快传",26,INK);
+        TextView title=text("  "+getApplicationInfo().loadLabel(getPackageManager()),24,INK);
         title.setGravity(Gravity.CENTER_VERTICAL);
         title.setCompoundDrawablesWithIntrinsicBounds(getApplicationInfo().icon,0,0,0);
         put(root,title,4);
-        put(root,text("直链、X 视频、磁力或 .torrent 网址，每行一个",15,GREY),18);
-        input=new EditText(this);input.setId(101);input.setHint("https://…  或  magnet:?xt=…");input.setTextColor(INK);
+        put(root,text("X 图片 / 动图 / 视频、直链、磁力、BT",15,GREY),18);
+        input=new EditText(this);input.setId(101);input.setHint("每行一个链接，整帖下载全部媒体");input.setTextColor(INK);
         input.setTextSize(16);input.setMinLines(3);input.setMaxLines(7);input.setGravity(Gravity.TOP);
         input.setPadding(dp(14),dp(14),dp(14),dp(14));input.setBackground(bg(0xffffffff));put(root,input,10);
         if(Intent.ACTION_SEND.equals(getIntent().getAction()))input.setText(getIntent().getStringExtra(Intent.EXTRA_TEXT));
@@ -66,6 +67,12 @@ public class MainActivity extends Activity {
             try{startActivityForResult(pick,10);}catch(ActivityNotFoundException e){message.setText("未找到文件选择器");}
         }),new LinearLayout.LayoutParams(0,dp(52),1));
         put(root,options,12);
+        gif=new CheckBox(this);
+        gif.setText("动图另存 GIF，同时保留原始 MP4");
+        gif.setTextColor(INK);
+        gif.setChecked(getSharedPreferences("jobs",0).getBoolean("gif",true));
+        gif.setOnCheckedChangeListener((v,on)->getSharedPreferences("jobs",0).edit().putBoolean("gif",on).apply());
+        put(root,gif,6);
         add=button("开始下载",true,v->submit());put(root,add,12);
         message=text("保存到 Download / 修狗快传",14,GREY);put(root,message,10);
         put(root,button("打开系统下载列表",false,v->open(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))),14);
@@ -106,25 +113,10 @@ public class MainActivity extends Activity {
     }
     private void confirm(Set<String> links,boolean x,boolean bt){
         if(!x&&!bt){start(links);return;}
-        String notice=(x?"公开 X 视频会将作者和帖子编号发送给第三方 api.fxtwitter.com 获取视频地址。\n":"")
+        String notice=(x?"公开 X 帖子的作者和编号将发送给第三方 api.fxtwitter.com 获取媒体地址。整帖下载全部，带 /photo/N 或 /video/N 只下载第 N 项。\n":"")
             +(bt?"BT 下载期间会向其他节点公开网络地址并上传数据，完成后停止做种。请留意流量和可用空间。\n":"");
         new AlertDialog.Builder(this).setTitle("确认下载").setMessage(notice+"请仅下载有权保存的内容。")
             .setPositiveButton("同意并下载",(d,w)->start(links)).setNegativeButton("取消",null).show();
-    }
-    static String resolve(Matcher m)throws Exception{
-        URL endpoint=new URL("https://api.fxtwitter.com/"+m.group(1)+"/status/"+m.group(2));
-        HttpURLConnection c=(HttpURLConnection)endpoint.openConnection();
-        c.setConnectTimeout(10000);c.setReadTimeout(15000);c.setInstanceFollowRedirects(false);
-        try(BufferedReader in=new BufferedReader(new InputStreamReader(c.getInputStream(),"UTF-8"))){
-            StringBuilder data=new StringBuilder();String line;
-            while((line=in.readLine())!=null){data.append(line);if(data.length()>4000000)throw new IOException();}
-            int i=m.group(3)==null?0:Integer.parseInt(m.group(3))-1;
-            String url=new JSONObject(data.toString()).getJSONObject("tweet").getJSONObject("media")
-                .getJSONArray("videos").getJSONObject(i).getString("url");
-            URL video=new URL(url);
-            if(!"https".equals(video.getProtocol())||!"video.twimg.com".equals(video.getHost())||!video.getPath().endsWith(".mp4"))throw new IOException();
-            return url;
-        }finally{c.disconnect();}
     }
     private void start(Set<String> links){
         int n=0;
@@ -134,7 +126,7 @@ public class MainActivity extends Activity {
                     (u.getPath()!=null&&u.getPath().toLowerCase(Locale.ROOT).endsWith(".torrent"));
             Matcher post=POST.matcher(url);
             String name=bt?"BT · "+(url.startsWith("magnet:")?"磁力链接":"种子文件"):
-                    post.matches()?"X-"+post.group(2)+".mp4":u.getLastPathSegment();
+                    post.matches()?"X-"+post.group(2):u.getLastPathSegment();
             if(!bt){
                 if(name==null||name.isEmpty())name="download";
                 name=name.replaceAll("[^\\p{L}\\p{N}._ -]","_");
@@ -142,7 +134,7 @@ public class MainActivity extends Activity {
                 if(name.startsWith("."))name="download"+name;
             }
             Intent job=new Intent(this,DownloadService.class).putExtra("url",url).putExtra("name",name)
-                .putExtra("count",new int[]{1,4,8,16}[threads.getSelectedItemPosition()]).putExtra("bt",bt);
+                .putExtra("count",new int[]{1,4,8,16}[threads.getSelectedItemPosition()]).putExtra("bt",bt).putExtra("gif",gif.isChecked());
             if(url.startsWith("content:"))job.setData(u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             try{startForegroundService(job);n++;}catch(RuntimeException e){message.setText("系统阻止后台下载，请重新打开应用");return;}
         }

@@ -2,29 +2,39 @@
 
 [Android 安装说明](#android-版) · [Linux 桌面版安装说明](#linux-桌面版) · [全部发布版本](https://github.com/spinor001/xiugou-kuaichuan/releases)
 
+## 公开 X 媒体 · v1.2.0
+
+在自动模式粘贴 X 或 Twitter 帖子地址。整帖会按顺序下载全部媒体，带 `/photo/N` 或 `/video/N` 的链接只下载第 N 项。序号从 1 开始，混合帖子按附件实际顺序计数。链接中的 photo 不一定是静态图片。解析会将作者和帖子编号发送至第三方 FxTwitter，私密内容、已删除的帖子、地区限制或缺少可用媒体源时可能失败。公开 CDN 直链不需要第三方解析。
+
+- 静态图片优先原图，支持常见 JPG、PNG、WebP、GIF 和 AVIF。视频优先高码率 MP4。单帖多项按序号分别保存。
+- X 常用无声 MP4 封装动图。默认保留 MP4，并尝试另存循环 GIF。只需原文件时取消勾选。GIF 副本为节省内存会缩放和采样，Android 长边最多 320 像素、最多 180 帧，Linux 长边最多 480 像素、每秒 12 帧。过长或无法转换时仍保留 MP4。
+- Linux 支持仅提供 HLS 的视频，FxTwitter 解析失败时尝试旧版 yt-dlp 视频路径。Android 需要可访问的图片或 MP4 地址。以上不包含受保护的媒体、直播录制或任意外链网页。
+
 ## Android 版
 
-[下载 v1.1.0 签名 APK](https://raw.githubusercontent.com/spinor001/xiugou-kuaichuan/android-v1.1.0/xiugou-1.1.0.apk) · [SHA-256 校验文件](https://raw.githubusercontent.com/spinor001/xiugou-kuaichuan/android-v1.1.0/SHA256SUMS)
+[下载修狗快传·媒体 v1.2.0 APK](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.2.0/xiugou-media-1.2.0.apk) · [SHA-256 校验文件](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.2.0/xiugou-media-1.2.0.apk.sha256)
 
-支持 Android 10 及以上，可直接覆盖安装 v1.0.0。支持 ARM、ARM64、x86 和 x86_64。
+支持 Android 10 及以上，包含 ARM、ARM64、x86 和 x86_64。v1.2.0 使用独立包名 `io.github.spinor001.xiugou.media`，可与 v1.1.0 共存，任务记录独立。无需卸载旧版，安装后请打开「修狗快传·媒体」。
 
 - 粘贴 HTTP(S) 直链、公开 X 帖子、磁力链接或在线 .torrent 地址，每行一个，也可以点击「选择 BT 种子」读取本地种子（上限 8 MiB）。
-- 直链和 X 视频可选单连接或 4、8、16 路并行下载，默认 8 路。实际连接数按文件大小调整，每段至少 512 KiB。服务器不支持 Range 或分段响应不符合预期时，回退到单连接。
+- 直链和 X 媒体可选单连接或 4、8、16 路并行下载，默认 8 路。实际连接数按文件大小调整，每段至少 512 KiB。服务器不支持 Range 或分段响应不符合预期时，回退到单连接。
 - BT 通过 libtorrent4j 获取元数据、连接节点和校验文件。下载时会向节点公开 IP 并上传数据，完成后停止做种。速度取决于可用节点，与直连线程设置无关。请只下载有权保存的资源。
 - 最多同时处理两个任务，支持后台下载、查看进度、取消和打开文件。下载期间需给临时文件和成品预留空间，建议至少为文件大小的两倍。文件保存至 Download/修狗快传，多文件种子保留子目录。强制停止应用后需重新提交未完成的任务。
-- X 视频在确认后将作者名和帖子编号发送至第三方 FxTwitter，再从 video.twimg.com 下载 MP4。私密内容、地区限制和接口变化可能导致失败。请优先使用 HTTPS。HLS、DASH 和通用视频网页解析仍需桌面版。
+- X 帖子在确认后从 pbs.twimg.com 或 video.twimg.com 下载对应图片或 MP4。私密内容、地区限制和接口变化可能导致失败。请优先使用 HTTPS。HLS、DASH 和通用视频网页解析仍需桌面版。
 
 ### 验证记录
 
-在 Android 14 x86_64 模拟器中验证了从 v1.0.0 升级。使用 8 MiB 随机文件及本地测试节点，分别测试 8 路下载、无 Range 回退、磁力链接、在线种子和本地种子，成品的 SHA-256 均与源文件一致。未在 ARM 真机上测试。
+v1.2.0 在 Android 14 x86_64 模拟器使用真实的 /photo/1 动图链接测试。原始 MP4 校验一致，系统无法读取片长时通过 JCodec 解码生成 5 秒、60 帧的循环 GIF。混排索引、静态格式、变体选择与无效链接通过离线测试，未在 ARM 真机验证。构建后运行 `android/test.sh`，需 ANDROID_JAR 和 JDK。
+
+旧版 v1.1.0 在 Android 14 x86_64 模拟器中验证了从 v1.0.0 升级。使用 8 MiB 随机文件及本地测试节点，分别测试 8 路下载、无 Range 回退、磁力链接、在线种子和本地种子，成品的 SHA-256 均与源文件一致。未在 ARM 真机上测试。
 
 ### 构建 APK
 
-需要 JDK 21、Android SDK Build Tools 35、curl、zip、unzip 和 OpenSSL。把 Build Tools 目录加入 PATH，将 ANDROID_JAR 指向Android SDK Platform 35 的 android.jar，然后运行 `./android/build.sh`。输出为 `dist/xiugou-1.1.0.apk` 和 `dist/SHA256SUMS`。
+需要 JDK 21、Android SDK Build Tools 35、curl、zip、unzip 和 OpenSSL。把 Build Tools 目录加入 PATH，将 ANDROID_JAR 指向Android SDK Platform 35 的 android.jar，运行 `./android/build.sh --media` 生成共存版 APK 和校验文件。若要构建覆盖升级版，必须使用与原 APK 相同的签名，运行 `./android/build.sh`。
 
-构建脚本从 Maven Central 获取 libtorrent4j 2.1.0-39 和对应架构的原生库，并按 android/checksums 校验。第三方许可随 APK 打包在 android/assets 中。
+构建脚本从 Maven Central 获取 JCodec 0.2.5、libtorrent4j 2.1.0-39 和对应架构的原生库，并按 android/checksums 校验。第三方许可随 APK 打包在 android/assets 中。
 
-首次构建会在 `~/.config/xiugou-signing` 创建签名密钥和密码文件。请离线备份整个目录，切勿提交。更新同一应用必须沿用原密钥并增加 versionCode。
+共存版在 `~/.config/xiugou-media-signing` 初始化密钥。覆盖升级版使用 `~/.config/xiugou-signing` 中已有的签名密钥和密码文件。请离线备份整个目录，切勿提交。更新同一应用必须沿用原密钥并增加 versionCode。
 
 ## Linux 桌面版
 
@@ -89,7 +99,7 @@ uv python install 3.12.16
 每行粘贴一个地址。最多同时下载 3 个任务，每个任务可选 1、4、8 或 16 路。HTTP 分段和续传依赖服务器支持 Range。暂停会通知下载进程保存进度，重启后未完成的任务需要点击继续。
 
 - 自动识别 HTTP(S)、FTP、磁力链接、在线 .torrent、.meta4、.metalink、.m3u8、.mpd 和 X 帖子。可解码包含受支持地址的常规 thunder:// 链接。BT 下载期间会上传，完成后停止做种。
-- X 自动模式选择最高分辨率的音视频合一 HTTPS MP4。若无此格式，可切换到视频网页模式，使用 yt-dlp 的格式选择。其他支持的视频网站也使用该模式。登录受限内容、DRM 和私有加速网络不在支持范围内。
+- X 自动模式按附件顺序获取媒体，具体见上方公开 X 媒体说明。其他支持的视频网站也使用该模式。登录受限内容、DRM 和私有加速网络不在支持范围内。
 - 默认保存到 ~/Downloads/修狗快传/ 下的独立任务目录。移除记录保留文件。任务记录包含原始链接（源码版默认保存在 `.data/jobs.json`），含临时凭证的地址请谨慎处理。仅下载可信、获授权的资源。
 - 环境变量 DOG_PORT、DOG_DATA 和 DOG_DOWNLOADS 分别调整端口、状态目录和下载目录。服务仅监听本机。关闭浏览器不会停止后台下载。
 

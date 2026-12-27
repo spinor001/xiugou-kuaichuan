@@ -17,6 +17,12 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from aria2c import ARIA2C
 
 ROOT = Path(__file__).resolve().parent
+# The packaged systemd service enables safe-path mode. Import from the
+# installed code directory explicitly, never from a download directory.
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from x_download import POST, direct
+
 DATA = Path(os.getenv("DOG_DATA", ROOT / ".data")).resolve()
 DEST = Path(os.getenv("DOG_DOWNLOADS", Path.home() / "Downloads" / "修狗快传")).resolve()
 TOKEN = secrets.token_hex(24)
@@ -62,9 +68,14 @@ def make_job(url, mode, count):
         if p.username is not None:
             raise ValueError("请勿在链接中包含账号密码")
         if p.scheme in ("http", "https"):
-            if mode != "file" and p.hostname in ("x.com", "www.x.com", "twitter.com", "mobile.twitter.com") and "/status/" in p.path:
+            if mode != "file" and re.fullmatch(r"(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com", p.hostname) and re.search(r"/status(?:es)?/", p.path.lower()):
+                post = POST.fullmatch(url)
+                if not post:
+                    raise ValueError("请检查 X 帖子地址和媒体序号")
                 kind = "X"
-                name = "X 视频 " + p.path.split("/status/")[1].split("/")[0]
+                name = "X 媒体 " + post["id"] + (" · 第 " + post["index"] + " 项" if post["index"] else "")
+            elif mode != "file" and (cdn := direct(url)):
+                kind, name = "X", cdn.name
             elif mode == "video" or (mode == "auto" and name.lower().endswith((".m3u8", ".mpd"))):
                 kind = "视频"
             elif name.lower().endswith(".torrent"):
@@ -103,14 +114,23 @@ def command(j, folder):
     if Path("/etc/ssl/certs/ca-certificates.crt").exists():
         args.append("--ca-certificate=/etc/ssl/certs/ca-certificates.crt")
     if j["kind"] == "X":
-        return [sys.executable, str(ROOT / "x_download.py"), j["url"], *args]
+        return [sys.executable, str(ROOT / "x_download.py"), j["url"], *(["--gif"] if j.get("gif") else []), *args]
     return args + ["--", j["url"]]
 
 
 def progress(j, line):
-    if line.startswith("TRANSFER "):
+    if line.strip() == "TRANSFER" or line.startswith("TRANSFER "):
         j["transfer"] = time.monotonic()
         j["resolution"] = " × ".join(line.split()[1:])
+    if line.strip() == "GIF_COPY":
+        j.update(converting=True, speed=0, peers=0)
+    if line.strip() == "GIF_SKIPPED":
+        j["warning"] = "已保留 MP4，动图超过 30 秒或 GIF 转换失败"
+    media = re.fullmatch(r"MEDIA ([0-9]+) ([0-9]+) (图片|视频|动图) ([0-9]+) ([0-9]+)", line.strip())
+    if media:
+        index, count, kind, width, height = media.groups()
+        resolution = f" · {width} × {height}" if width != "0" and height != "0" else ""
+        j.update(converting=False, done=0, size=0, speed=0, peers=0, resolution=f"{index}/{count} · {kind}{resolution}")
     m = re.search(r"(\d+)B/(\d+)B.*?CN:(\d+).*?DL:(\d+)B", line)
     if m:
         j["done"], j["size"], j["peers"], j["speed"] = map(int, m.groups())
@@ -135,7 +155,7 @@ def monitor(j, proc, folder):
         now = time.monotonic()
         j.update(elapsed=now-j["started"], seconds=now-j["transfer"])
         running.pop(j["id"])
-        j.update(speed=0, peers=0)
+        j.update(converting=False, speed=0, peers=0)
         if j["state"] == "stopping" and rc != 0:
             j.update(state="paused")
         elif rc == 0:
@@ -166,7 +186,7 @@ def schedule():
             j.update(state="failed", error=str(exc))
             continue
         running[j["id"]] = proc
-        j.update(state="active", peak=0, resumed=bool(j.get("elapsed") or j["done"]))
+        j.update(state="active", warning="", converting=False, peak=0, resumed=bool(j.get("elapsed") or j["done"]))
         threading.Thread(target=monitor, args=(j, proc, folder), daemon=True).start()
     save()
 
@@ -192,6 +212,8 @@ def action(body):
             raise ValueError("一次可添加 1 至 100 条链接，请检查连接数")
         batch = [make_job(url, body["mode"], body["count"]) for url in urls]
         for j in batch:
+            if j["kind"] == "X":
+                j["gif"] = body.get("gif", True) is True
             jobs[j["id"]] = j
     elif op == "open":
         folder = DEST / jobs[body["id"]]["id"] if body.get("id") else DEST

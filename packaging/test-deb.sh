@@ -10,7 +10,7 @@ app=$tmp/usr/lib/xiugou-kuaichuan
 test -x "$tmp/usr/bin/xiugou-kuaichuan"
 test -s "$app/index.html"
 test -s "$app/x_download.py"
-cp test_download.py "$tmp/"
+cp test_download.py test_x_media.py "$tmp/"
 cd "$tmp"
 export PYTHONPATH="$app" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
-"$app/bin/python3.12" -m unittest -v test_download
+"$app/bin/python3.12" -m unittest -v test_download test_x_media

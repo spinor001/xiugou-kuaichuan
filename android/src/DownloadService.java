@@ -85,6 +85,77 @@ public class DownloadService extends Service {
             }
         }finally{if(c!=null)c.disconnect();}
     }
+    // Each accepted attachment is published individually so an unavailable
+    // neighbour cannot discard earlier pictures. Keep one openable history entry per file.
+    private void downloadMedia(Job j,Intent request,File dir,List<XMedia.Item> items)throws Exception{
+        Transfer t=j.tx;
+        List<JSONArray> history=new ArrayList<>();
+        List<String> failures=new ArrayList<>();
+        try{
+            for(XMedia.Item item:items){
+                t.check();
+                j.name=item.stem;
+                File tmp=new File(dir,"payload.mp4");
+                String ext=null;
+                String error="没有可用的图片或 MP4，流媒体请使用桌面版";
+                for(String url:item.urls){
+                    t.check();
+                    try{
+                        t.done.set(0); t.total=0;
+                        t.download(url,tmp,request.getIntExtra("count",8));
+                        ext=XMedia.extension(tmp);
+                        break;
+                    }catch(IOException ex){t.check();error=safe(ex.getMessage());}
+                }
+                if(ext==null){failures.add(item.stem+" · "+error);continue;}
+                String name=item.stem+ext;
+                j.name=name;
+                String note="已完成";
+                File gif=null;
+                if(item.animated&&ext.equals(".mp4")&&request.getBooleanExtra("gif",true)){
+                    gif=new File(dir,item.stem+".gif");
+                    try{GifCopy.convert(tmp,gif,t);}
+                    catch(IOException ex){
+                        t.check();gif=null;
+                        note="已保存 MP4 · GIF 未生成："+safe(ex.getMessage());
+                    }
+                }
+                t.phase="保存 X 媒体";
+                try{
+                    history.add(publishMedia(tmp,name,t,note));
+                    if(gif!=null)history.add(publishMedia(gif,gif.getName(),t,"已生成 GIF"));
+                }catch(IOException e){t.check();failures.add(name+" · "+safe(e.getMessage()));}
+                finally{tmp.delete();if(gif!=null)gif.delete();}
+            }
+        }finally{
+            if(!history.isEmpty()){
+                main.post(()->{
+                    JSONArray old=history(this),next=new JSONArray();
+                    for(int k=history.size()-1;k>=0;k--)next.put(history.get(k));
+                    for(int k=0;k<old.length()&&next.length()<60;k++)next.put(old.opt(k));
+                    getSharedPreferences("jobs",0).edit().putString("history",next.toString()).apply();
+                });
+            }
+        }
+        if(!failures.isEmpty())throw new IOException("已保存 "+history.size()+" 个文件，"+failures.get(0));
+        if(history.size()>1)j.name="X 媒体 · "+history.size()+" 个文件";
+    }
+
+    private JSONArray publishMedia(File f,String name,Transfer tx,String note)throws IOException{
+        List<Uri> pending=new ArrayList<>();
+        try{
+            save(f,name,pending,tx);
+            tx.check();
+            ContentValues values=new ContentValues();
+            values.put(MediaStore.MediaColumns.IS_PENDING,0);
+            Uri uri=pending.get(0);
+            if(getContentResolver().update(uri,values,null,null)!=1)throw new IOException("无法发布文件");
+            pending.clear();
+            return new JSONArray().put(name).put(note).put(uri.toString()).put(f.length());
+        }finally{
+            for(Uri uri:pending)try{getContentResolver().delete(uri,null,null);}catch(RuntimeException ignored){}
+        }
+    }
     private void runJob(Job j,Intent i){
         File dir=new File(getNoBackupFilesDir(),"parts/"+j.id);
         String source=i.getStringExtra("url");
@@ -102,7 +173,13 @@ public class DownloadService extends Service {
                 j.name=files.size()==1?files.get(0).getName():"BT · "+files.size()+" 个文件";
             }else{
                 Matcher m=MainActivity.POST.matcher(source);
-                if(m.matches()){j.tx.phase="解析 X 视频";source=MainActivity.resolve(m);}
+                XMedia.Item direct=XMedia.direct(source);
+                if(m.matches()||direct!=null){
+                    j.tx.phase="解析 X 媒体";
+                    downloadMedia(j,i,dir,direct==null?XMedia.resolve(m):Collections.singletonList(direct));
+                    link=null; // already recorded individual files
+                    return;
+                }
                 File tmp=new File(dir,"download");
                 j.tx.download(source,tmp,i.getIntExtra("count",8));
                 files=Collections.singletonList(tmp);
@@ -155,10 +232,12 @@ public class DownloadService extends Service {
     }
     private void finish(Job j,String state,String uri){
         active.remove(j.id);
-        JSONArray old=history(this),items=new JSONArray();
-        items.put(new JSONArray().put(j.name).put(state).put(uri).put(j.tx.done.get()));
-        for(int i=0;i<Math.min(29,old.length());i++)items.put(old.opt(i));
-        getSharedPreferences("jobs",0).edit().putString("history",items.toString()).apply();
+        if(uri!=null){
+            JSONArray old=history(this),items=new JSONArray();
+            items.put(new JSONArray().put(j.name).put(state).put(uri).put(j.tx.done.get()));
+            for(int i=0;i<Math.min(59,old.length());i++)items.put(old.opt(i));
+            getSharedPreferences("jobs",0).edit().putString("history",items.toString()).apply();
+        }
         if(active.isEmpty()){
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelfResult(lastStart);
