@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>修狗快传</title>
+<title>修狗快传 · 下载与文件管理</title>
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0NiIgaGVpZ2h0PSI0NiIgdmlld0JveD0iMCAwIDQ4IDQ4IiBhcmlhLWhpZGRlbj0idHJ1ZSI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTQiIGZpbGw9IiMyODViZWEiLz48cGF0aCBmaWxsPSJ3aGl0ZSIgZD0iTTggMjZMMTEgMTBRMTIgNyAyMSAxNUgyN1EzNiA3IDM3IDEwTDQwIDI2UTQxIDM5IDI0IDM5VDggMjYiLz48ZyBmaWxsPSIjMTczOTgxIj48Y2lyY2xlIGN4PSIxNyIgY3k9IjI0IiByPSIyIi8+PGNpcmNsZSBjeD0iMzEiIGN5PSIyNCIgcj0iMiIvPjxwYXRoIGQ9Ik0yMCAyOFEyNCAyNiAyOCAyOEwyNCAzMloiLz48L2c+PHBhdGggZD0iTTIyIDMzUTI0IDQwIDI2IDMzIiBmaWxsPSIjZmE4Mjk0Ii8+PC9zdmc+">
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#18243b;font:15px/1.55 system-ui,sans-serif}main{width:min(940px,92%);margin:42px auto}
 header,nav,.row,.group,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,nav,.row,footer{justify-content:space-between}
@@ -41,14 +42,19 @@ dialog::backdrop{background:#18243b70}#files{max-height:49vh;overflow:auto;margi
 [data-op=play]{background:#e9f0ff;border-color:#d8e6ff;color:#204fcb;font-weight:600}
 @media(max-width:600px){#deck button,#deck select{padding:8px}#deck .group{gap:5px}}
 </style>
+<link rel="stylesheet" href="/dashboard.css">
 <main>
 <header><div class="group"><svg width="46" height="46" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="14" fill="#285bea"/><path fill="white" d="M8 26L11 10Q12 7 21 15H27Q36 7 37 10L40 26Q41 39 24 39T8 26"/><g fill="#173981"><circle cx="17" cy="24" r="2"/><circle cx="31" cy="24" r="2"/><path d="M20 28Q24 26 28 28L24 32Z"/></g><path d="M22 33Q24 40 26 33" fill="#fa8294"/></svg><h1>修狗快传</h1></div><div class="group"><button data-op="local">播放本地文件</button><small>总下载速度</small><strong id="speed">0 B/s</strong></div></header>
+<div class="viewbar"><div role="group" aria-label="切换视图">
+ <button id="toQueue" aria-pressed="true">下载任务</button><button id="toLibrary" aria-pressed="false">文件管理</button>
+</div><small id="overview">v1.5.0</small></div>
 <section id="deck" aria-label="mpv 播放控制" hidden>
  <div class="row">
   <div class="group"><span class="tag" id="playingMode">mpv</span><b id="playingTitle"></b></div>
   <div class="group"><button data-control="fullscreen">全屏</button><button data-control="stop">结束播放</button></div>
  </div>
  <div class="scrub"><span id="pos">00:00</span><input type="range" id="seek" aria-label="播放进度" value="0" min="0" max="1" step="0.1"><span id="duration">--:--</span></div>
+ <div id="playerPieces"></div>
  <div class="row">
   <div class="group">
    <button data-skip="-10">−10 秒</button><button id="toggle" data-control="pause">暂停</button><button data-skip="10">+10 秒</button>
@@ -79,17 +85,34 @@ dialog::backdrop{background:#18243b70}#files{max-height:49vh;overflow:auto;margi
   <label>饱和度<input data-value="saturation" type="range" min="-100" max="100"><output></output></label>
   <button id="restore">还原画面</button>
  </div>
+ <div class="group opt">
+  <button data-control="previous" id="previous">上一集</button><button data-control="next" id="next">下一集</button>
+  <button id="episodes">选集</button>
+  <label><input type="checkbox" id="autoplay"> 自动连播</label>
+  <label><input type="checkbox" id="remember"> 记忆进度</label>
+  <button id="clearMemory">清除播放记忆</button>
+ </div>
  <p id="loading"></p>
  <small>画面在 mpv 窗口中显示。窗口会加载本机的脚本和快捷键。</small>
 </section>
 
-<section>
+<div id="queueView">
+<section id="composer">
 <div class="row"><h2>新建下载</h2><small>HTTP(S) · FTP · 磁力 · BT · HLS · DASH · X</small></div>
 <textarea id="links" aria-label="下载链接" placeholder="粘贴文件直链或 X 帖子链接，每行一个。其他视频站点请选择「视频网页」"></textarea>
 <p class="muted" style="margin-bottom:14px">公开 X 帖子默认下载全部媒体，带 /photo/N 或 /video/N 只下载第 N 项。解析时会把作者和帖子编号发送给第三方 FxTwitter。</p>
 <p id="privacy" hidden style="margin-bottom:16px" class="muted">
 <label><input type="checkbox" id="extra" autocomplete="off"> 仅为本条公开磁链补充 HTTPS Tracker</label><br>
 勾选后，tracker.nekomi.cn、t1.hloli.org、tracker.aburaya.live 可获得你的 IP 和资源哈希。私有资源请勿勾选。</p>
+<details id="advanced"><summary>保存位置、文件名、限速与校验 <small id="destLabel">默认目录 · 不限速</small></summary>
+ <div class="config">
+  <label class="wide">保存位置<span class="group"><select id="place" aria-label="保存位置"><option value="">默认目录</option></select><button id="pickFolder">选择目录</button></span></label>
+  <label>自定义文件名<input id="filename" type="text" placeholder="单条 HTTP(S) 直链，可留空" autocomplete="off"></label>
+  <label>每任务限速（KiB/s）<input id="rate" type="number" min="0" max="1048576" step="1" placeholder="0 表示不限速"></label>
+  <label class="wide">保存前校验 SHA-256（选填）<input id="expectedHash" type="text" autocomplete="off" spellcheck="false" placeholder="仅限单条 HTTP(S) 直链，粘贴发布者提供的 64 位校验值"></label>
+  <label class="wide"><span><input id="autoRetry" type="checkbox" checked> HTTP(S) 直链断网后自动重连</span></label>
+ </div>
+</details>
 <div class="row"><div class="group">
 <select id="mode" aria-label="资源类型"><option value="auto">自动识别</option><option value="file">文件直链</option><option value="video">视频网页</option></select>
 <label><input type="checkbox" id="gif" checked> X 动图另存 GIF（≤30 秒），保留 MP4</label>
@@ -102,20 +125,63 @@ dialog::backdrop{background:#18243b70}#files{max-height:49vh;overflow:auto;margi
 <small>直链会按网速调节并发，BT 速度取决于在线节点。</small>
 </div>
 </section>
-<nav><div class="group"><h2>下载任务</h2><span id="total" class="tag">0</span></div><div class="group"><button data-op="resume">全部继续</button><button data-op="pause">全部暂停</button></div></nav>
+<nav><div class="group"><h2>任务列表</h2><span id="total" class="tag">0</span></div><div class="group"><input id="taskSearch" type="search" placeholder="搜索任务" aria-label="搜索任务"><select id="taskState" aria-label="任务筛选"><option value="">全部状态</option><option value="active">进行中</option><option value="paused">已暂停</option><option value="failed">需要处理</option><option value="finished">已完成</option></select><button data-op="resume">全部继续</button><button data-op="pause">全部暂停</button></div></nav>
 <div id="tasks"></div>
-<footer><span id="path"></span><button data-op="open">打开下载目录</button></footer>
+</div>
+<section id="libraryView" hidden>
+ <div class="row"><h2>下载的文件 <span id="fileCount" class="tag"></span></h2><div class="group">
+  <button id="allFiles" hidden>显示全部</button><button id="duplicates">查找重复文件</button><button id="reloadFiles">刷新</button>
+ </div></div>
+ <div class="row opt"><input type="search" id="fileSearch" placeholder="搜索文件名或路径" aria-label="搜索文件">
+  <select id="fileType" aria-label="文件分类"><option value="">全部类型</option><option value="video">视频</option><option value="audio">音频</option><option value="image">图片</option><option value="doc">文档</option><option value="app">安装包</option><option value="archive">压缩包</option><option value="other">其他</option></select>
+  <select id="fileOrder" aria-label="文件排序"><option value="modified">最新修改</option><option value="name">按名称</option><option value="size">从大到小</option></select>
+ </div>
+ <p class="muted opt" id="libStatus" role="status"></p>
+ <div id="downloads"></div>
+ <div class="row opt" id="pages"><button id="prevPage">上一页</button><small id="pageNo"></small><button id="nextPage">下一页</button></div>
+</section>
+<footer><span id="path"></span><button data-op="open">打开默认目录</button></footer>
 <p class="muted">同时下载最多 3 个任务。移除记录会保留文件。BT 下载期间会向其他节点上传数据。</p>
 </main>
 <dialog id="chooser" aria-labelledby="chooseTitle">
 <div class="row"><h2 id="chooseTitle">选择 BT 文件</h2><button id="close">稍后选择</button></div>
 <div class="row opt"><label><input type="checkbox" id="all" checked> 全选</label><small id="free"></small></div>
+<label id="priorityRow">优先下载 <select id="preferred"></select></label>
 <div id="files"></div><div class="row"><small id="chosen"></small><button class="primary" id="select">下载所选文件</button></div>
 <p class="error" id="fileError"></p>
 </dialog>
 <dialog id="mediaList" aria-labelledby="mediaTitle">
 <div class="row"><h2 id="mediaTitle">选择要播放的文件</h2><button id="closeMedia">取消</button></div>
 <div id="mediaOptions"></div>
+</dialog>
+<dialog id="policyPanel">
+ <div class="row"><h2>下载设置</h2><button data-dismiss>关闭</button></div>
+ <p id="policyName" class="muted opt"></p>
+ <div class="config">
+  <label class="wide">每任务限速（KiB/s）<input id="editRate" type="number" step="1" min="0" max="1048576" placeholder="0 表示不限速"></label>
+  <label class="wide" id="retryOptions"><span><input id="editRetry" type="checkbox"> 断网后自动重连</span></label>
+  <label class="wide" id="replacementRow">替换失效直链<input id="replacement" type="url" placeholder="粘贴新地址，留空不变" autocomplete="off"><small>继续时会校验原分块。若无法确认是同一版本，将从头下载。</small></label>
+  <label class="wide" id="checksumRow">保存前校验 SHA-256（选填）<input id="editHash" type="text" autocomplete="off" spellcheck="false" placeholder="64 位十六进制，留空关闭保存前校验"></label>
+ </div>
+ <p id="policyError" class="error"></p>
+ <div class="row opt"><button class="danger" id="clearParts">清理未完成缓存</button><button id="savePolicy" class="primary">保存设置</button></div>
+</dialog>
+<dialog id="filePanel">
+ <div class="row"><h2>管理文件</h2><button data-dismiss>关闭</button></div>
+ <p id="filePath" class="muted opt"></p>
+ <div class="config">
+  <label class="wide">文件名<input id="renameTo" type="text" autocomplete="off"></label>
+  <div class="wide group"><button id="applyName">确认改名</button><button id="inspectApk">检查 APK 后缀</button><button id="copyFile">复制路径</button></div>
+  <label class="wide">SHA-256 完整性校验<input type="text" id="compare" autocomplete="off" placeholder="可粘贴发布者提供的校验值，留空只计算"></label>
+  <div class="wide group"><button id="hash">计算并核对</button><button id="copyHash" hidden>复制校验值</button></div>
+  <code class="wide" id="hashText"></code>
+ </div>
+ <p id="fileStatus" role="status"></p>
+ <div class="row opt"><button class="danger" id="trash">移至回收站</button><button id="showFile">打开所在目录</button></div>
+</dialog>
+<dialog id="priorities"><div class="row"><h2>BT 文件优先级</h2><button data-dismiss>关闭</button></div>
+ <p class="muted opt">只调整已选文件的下载顺序。播放或拖动时，当前片段优先。</p>
+ <div id="priorityList"></div><p id="priorityStatus" class="error"></p>
 </dialog>
 <div id="notice" hidden role="alert"></div>
 <script>
@@ -130,7 +196,7 @@ checkLink()
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 const units=['B','KiB','MiB','GiB','TiB']
 function bytes(n){let i=0;while(n>=1024&&i<4){n/=1024;i++}return n.toFixed(i?2:0)+' '+units[i]}
-const labels={queued:'排队中',active:'下载中',stopping:'正在暂停',paused:'已暂停',failed:'失败',finished:'已完成',selecting:'等待选择文件'}
+const labels={queued:'排队中',active:'下载中',stopping:'正在暂停',paused:'已暂停',failed:'失败',finished:'已完成',selecting:'等待选择文件',waiting:'等待重连'}
 const samples=new Map()
 function trend(j){
  if(j.state!=='active'||j.metadata){samples.delete(j.id);return ''}
@@ -151,10 +217,13 @@ function card(j){
  const action=(op,label)=>'<button data-id="'+j.id+'" data-op="'+op+'">'+label+'</button>'
  let buttons=''
  if(['queued','active'].includes(j.state))buttons=action('pause','暂停')
+ if(j.state==='waiting')buttons=action('resume','立即重试')+action('pause','暂停重连')
  if(['failed','paused'].includes(j.state))buttons=action('resume',j.state==='failed'?'重试':'继续')
- if(j.state==='finished')buttons=action('open','打开目录')
+ if(j.state==='finished')buttons=action('browse','管理文件')+action('open','打开目录')
  if((j.state==='finished'&&j.playable!==false)||(j.state==='active'&&j.playable))buttons=action('play',j.state==='finished'?'播放':'边下边播')+buttons
  if(j.state==='selecting')buttons=action('files','选择文件')
+ if(j.stream&&j.catalog_ready&&['active','paused','queued'].includes(j.state))buttons+=action('priority','优先选集')
+ if(!['finished','stopping'].includes(j.state))buttons+=action('policy','设置')
  if(['finished','paused','failed','selecting'].includes(j.state))buttons+=action('remove','移除记录')
  let detail=labels[j.state]
  if(j.state==='active'&&j.converting)detail='正在另存 GIF'
@@ -170,13 +239,19 @@ function card(j){
    detail+=remaining(j)
  }
  if(j.state==='selecting')detail+=' · 共 '+j.files+' 个文件'
+ if(j.state==='waiting')detail+=' · '+j.retry_in+' 秒后重试'
+ if(j.speed_limit)detail+=' · 限速 '+bytes(j.speed_limit)+'/s'
+ if(j.reconnects)detail+=' · 重连 '+j.reconnects+' 次'
+ if(j.seeds!=null&&j.state==='active')detail+=' · '+j.seeds+' 个做种节点'
+ if(j.resumed_bytes)detail+=' · 已复用 '+bytes(j.resumed_bytes)
  if(j.retries)detail+=' · 已重试 '+j.retries+' 次'
  if(j.state==='finished'&&j.max_peers)detail+=' · 峰值 '+j.max_peers+' 路'
  if(j.state==='finished'&&j.elapsed)detail+=' · 本次用时 '+j.elapsed.toFixed(2)+' 秒'
+ if(j.state==='finished'&&j.verified)detail+=' · 保存时 SHA-256 一致'
  if(j.state==='finished'&&j.seconds&&!j.resumed&&j.kind==='X'&&!j.gif)detail+=' · 传输均速 '+(j.size/j.seconds/1e6).toFixed(2)+' MB/s'
  if(j.warning)detail+=' · '+esc(j.warning)
  if(j.resolution)detail+=' · '+esc(j.resolution)
- return '<article><div class="row"><div class="group"><span class="tag">'+esc(j.kind)+'</span><b>'+esc(j.name)+'</b></div><div class="group">'+trend(j)+buttons+'</div></div><div class="track '+j.state+'"><div style="width:'+pct+'%"></div></div><div class="row"><small>'+detail+'</small><small>'+bytes(j.done)+(j.size?' / '+bytes(j.size)+'　'+pct.toFixed(1)+'%':'')+'</small></div><p class="error">'+esc(j.error||j.hint||'')+'</p></article>'
+ return '<article><div class="row"><div class="group"><span class="tag">'+esc(j.kind)+'</span><b>'+esc(j.name)+'</b></div><div class="group">'+trend(j)+buttons+'</div></div><div class="track '+j.state+'"><div style="width:'+pct+'%"></div></div>'+pieceGraphic(j.pieces)+'<div class="row"><small>'+detail+'</small><small>'+bytes(j.done)+(j.size?' / '+bytes(j.size)+'　'+pct.toFixed(1)+'%':'')+'</small></div><p class="error">'+esc(j.error||j.hint||'')+'</p></article>'
 }
 let timer
 function notify(msg){$('notice').textContent=msg;$('notice').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('notice').hidden=true,4500)}
@@ -189,14 +264,13 @@ async function api(body){
 }
 async function refresh(){
  try{
- const {jobs,path,streaming}=await api({op:'list'})
+ const {jobs,path,streaming,places}=await api({op:'list'})
  $('stream').disabled=!streaming
  if(!streaming){$('stream').checked=false;$('stream').parentElement.title='需安装 libtorrent'}
  $('speed').textContent=bytes(jobs.reduce((n,j)=>n+j.speed,0))+'/s'
  $('total').textContent=jobs.length
  $('path').textContent=path
- const html=jobs.reverse().map(card).join('')||'<article class="empty">还没有任务，粘贴链接开始下载</article>'
- if($('tasks').innerHTML!==html)$('tasks').innerHTML=html
+ updateTasks(jobs,path,places)
  }catch(e){notify(e.message)}
 }
 $('pick').onclick=()=>$('torrent').click()
@@ -209,13 +283,15 @@ $('torrent').onchange=async()=>{
   const bytes=new Uint8Array(await file.arrayBuffer())
   let raw=''
   for(let i=0;i<bytes.length;i+=32768)raw+=String.fromCharCode(...bytes.subarray(i,i+32768))
-  await api({op:'torrent',content:btoa(raw),count:+$('count').value,choose:$('choose').checked,stream:$('stream').checked})
+  await enqueue({op:'torrent',content:btoa(raw),count:+$('count').value,choose:$('choose').checked,stream:$('stream').checked})
   await refresh()
  }catch(e){notify(e.message)}
 }
 let currentId,options,space
 function updateSelection(){
  const selected=options.filter(x=>x.checked)
+ for(const el of $('preferred').options)if(el.value!=='0')el.disabled=!options[+el.value-1]?.checked
+ if($('preferred').selectedOptions[0]?.disabled)$('preferred').value='0'
  const size=selected.reduce((total,x)=>total+Number(x.dataset.size),0)
  $('chosen').textContent='已选 '+selected.length+' / '+options.length+' 个文件 · '+bytes(size)
  $('all').checked=selected.length===options.length
@@ -229,6 +305,8 @@ async function showFiles(id){
  $('free').textContent='磁盘可用 '+bytes(free)
  $('files').innerHTML=files.map(f=>'<label><input checked type="checkbox" value="'+f.index+'" data-size="'+f.size+'"><span>'+esc(f.name)+'</span><small>'+bytes(f.size)+'</small></label>').join('')
  options=Array.from($('files').querySelectorAll('input'))
+ $('priorityRow').hidden=!jobList.find(j=>j.id===id)?.stream
+ $('preferred').replaceChildren(new Option('自动调度','0'),...files.filter(f=>f.size).map(f=>new Option(f.name,f.index)))
  updateSelection()
  $('chooser').showModal()
 }
@@ -238,7 +316,7 @@ $('close').onclick=()=>$('chooser').close()
 $('select').onclick=async()=>{
  $('select').disabled=true
  try{
-  await api({op:'select',id:currentId,indices:options.filter(x=>x.checked).map(x=>+x.value)})
+  await api({op:'select',id:currentId,indices:options.filter(x=>x.checked).map(x=>+x.value),priority:+$('preferred').value})
   $('chooser').close()
   await refresh()
  }catch(e){$('fileError').textContent=e.message;$('select').disabled=false}
@@ -250,7 +328,16 @@ document.addEventListener('click',async e=>{
  try{
  if(op==='play'){await chooseMedia(id);return}
  if(op==='files'){await showFiles(id);return}
- await api({op,id,...(op==='add'?{urls:$('links').value,count:+$('count').value,mode:$('mode').value,gif:$('gif').checked,choose:$('choose').checked,stream:$('stream').checked,extra:!$('privacy').hidden&&$('extra').checked}:{})})
+ if(op==='browse'){await showLibrary(id);return}
+ if(op==='policy'){editPolicy(id);return}
+ if(op==='priority'){await showPriority(id);return}
+ if(op==='remove'&&!confirm('移除此记录？已保存的文件会保留。未完成的 HTTP 分块缓存将一并清除。'))return
+ if(op==='add'){
+   const ok=await enqueue({op,urls:$('links').value,filename:$('filename').value.trim(),sha256:$('expectedHash').value.trim(),count:+$('count').value,mode:$('mode').value,gif:$('gif').checked,choose:$('choose').checked,stream:$('stream').checked,extra:!$('privacy').hidden&&$('extra').checked})
+   if(!ok)return
+   $('filename').value=''
+   $('expectedHash').value=''
+ }else await api({op,id,clear:op==='remove'})
  if(op==='local')await playerState()
  if(op==='add'){$('links').value='';checkLink()}
  await refresh()
@@ -313,6 +400,7 @@ async function playerState(){
   lastPlayerError=''
   if(!playing||playing.id!==s.id){dragging=false;$('seek').value=0}
   playing=s
+  updatePlayback(s)
   $('playingTitle').textContent=s.name
   $('playingMode').textContent=s.stream?'BT 边下边播':'mpv 播放器'
   $('toggle').textContent=s['eof-reached']?'重播':s.pause?'播放':'暂停'
@@ -364,6 +452,5 @@ $('seek').onchange=async e=>{await control('seek',+e.target.value);dragging=fals
 $('seek').onpointercancel=()=>{dragging=false}
 $('seek').onblur=()=>{dragging=false}
 $('closeMedia').onclick=()=>$('mediaList').close()
-playerState();setInterval(playerState,1000)
-refresh();setInterval(refresh,1000)
-</script></html>
+</script>
+<script src="/dashboard.js"></script></html>

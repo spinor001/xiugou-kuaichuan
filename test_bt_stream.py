@@ -164,6 +164,11 @@ class PlaybackTest(unittest.TestCase):
         data = json.loads(line[6:])
         self.assertFalse(data.get('error'), data)
         self.assertEqual(data['size'], len(self.video))
+        self.assertEqual(data['pieces']['index'], 2)
+        self.assertEqual(data['pieces']['priority'], 2)
+        self.assertEqual(len(data['pieces']['bins']), 96)
+        self.assertEqual(data['pieces']['count'], (len(self.video)+len(self.prefix)+PIECE-1)//PIECE)
+        self.assertEqual(len(data['file_done']), 3)
         self.base = urlsplit(data['base'])
         self.assertEqual(self.base.hostname, '127.0.0.1')
 
@@ -220,6 +225,7 @@ class PlaybackTest(unittest.TestCase):
         self.addCleanup(tracker.release.set)
         threading.Thread(target=tracker.serve_forever, args=(.05,), daemon=True).start()
         self.magnet += '&tr=' + quote(f'http://127.0.0.1:{tracker.server_port}/announce', safe='')
+        self.catalog.with_suffix('.settings.json').write_text(json.dumps(dict(priority=2, limit=0)))
         self.start_worker()
         self.assertTrue(tracker.seen.wait(6), (self.root/'worker.log').read_text()[-250:])
         head = self.request(method='HEAD').getresponse()
@@ -262,6 +268,13 @@ class PlaybackTest(unittest.TestCase):
         tracker.release.set()
         self.play_until_complete()
         self.assertEqual(self.proc.wait(timeout=40), 0, (self.root/'worker.log').read_text()[-250:])
+        reports = [json.loads(line[6:]) for line in (self.root/'worker.log').read_text().splitlines()
+                   if line.startswith('DOGBT ')]
+        self.assertTrue(any(0 < r['pieces']['checked'] < r['pieces']['count'] for r in reports))
+        last = reports[-1]
+        self.assertEqual(last['pieces']['checked'], last['pieces']['count'])
+        self.assertEqual(last['pieces']['bins'], '2'*96)
+        self.assertEqual(last['file_done'][1], len(self.video))
         self.assertEqual((self.out/'Album/movie.mp4').read_bytes(), self.video)
         self.assertFalse((self.out/'Album/last.bin').exists())
 

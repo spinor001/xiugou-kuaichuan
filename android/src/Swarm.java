@@ -11,6 +11,10 @@ final class Swarm {
         "tracker.nekomi.cn","t1.hloli.org","tracker.aburaya.live"));
     static final long METADATA_TIMEOUT=180;
 
+    static int rateLimit(long bytes){
+        return bytes<=0?0:(int)Math.min(Integer.MAX_VALUE,bytes);
+    }
+
     // Be conservative with explicit sources, private tracker URLs and unknown parameters.
     static boolean canAddTrackers(String url){
         if(!url.startsWith("magnet:?")||url.indexOf('#')>=0)return false;
@@ -74,11 +78,15 @@ final class Swarm {
 
     // One copy stays in app-private storage until every public file has been saved.
     static void checkSpace(long free,long wanted,long reusable)throws IOException{
-        if(wanted>free||wanted-Math.min(wanted,reusable)>free-wanted)
-            throw new IOException("空间不足，下载和保存需预留临时文件及成品空间");
+        checkSpace(free,wanted,reusable,false);
+    }
+    static void checkSpace(long free,long wanted,long reusable,boolean externalTree)throws IOException{
+        long publish=externalTree?0:wanted;
+        if(publish>free||wanted-Math.min(wanted,reusable)>free-publish)
+            throw new IOException(externalTree?"临时存储空间不足":"空间不足，下载和保存需预留临时文件及成品空间");
     }
 
-    private static List<Choice> plan(TorrentInfo info,File dir,boolean choose,BitSet selected)throws IOException{
+    private static List<Choice> plan(TorrentInfo info,File dir,boolean choose,BitSet selected,boolean externalTree)throws IOException{
         List<Choice> files=choices(info);
         if(choose&&selected==null&&files.size()>1)throw new SelectionRequired();
         long wanted=required(files,selected);
@@ -91,7 +99,7 @@ final class Swarm {
             if(!f.getCanonicalPath().startsWith(root))throw new IOException("种子文件路径无效");
             existing+=Math.min(c.size,f.length());
         }
-        checkSpace(dir.getUsableSpace(),wanted,existing);
+        checkSpace(dir.getUsableSpace(),wanted,existing,externalTree);
         return files;
     }
 
@@ -159,9 +167,11 @@ final class Swarm {
             params.setTrackerTiers(Arrays.asList(0,1,2));
         }
         params.setSavePath(dir.getAbsolutePath());
+        int limit=rateLimit(job.limitBps);
+        params.setDownloadLimit(limit);
         List<Choice> files=null;
         if(info!=null){
-            files=plan(info,dir,choose,selected);
+            files=plan(info,dir,choose,selected,job.externalTree);
             if(selected!=null)params.filePriorities(priorities(info,files));
         }
         // No fast-resume flags: libtorrent checks existing pieces against metadata before reuse.
@@ -191,7 +201,10 @@ final class Swarm {
                 if(h==null||!h.isValid()){
                     if(elapsed>=20)throw new IOException("无法加载种子");
                 }else{
+                    int requested=rateLimit(job.limitBps);
+                    if(requested!=limit){h.setDownloadLimit(requested);limit=requested;}
                     TorrentStatus status=h.status(true);
+                    job.accountBt(status.totalPayloadDownload());
                     if(status.errorCode().getValue()!=0)throw new IOException(status.errorCode().getMessage());
                     long nodes=session.dhtNodes();
                     int known=status.listPeers(),online=status.numPeers();
@@ -204,7 +217,7 @@ final class Swarm {
                     }else if(files==null){
                         info=h.torrentFile();
                         cacheInfo(info,metadata);
-                        files=plan(info,dir,choose,selected);
+                        files=plan(info,dir,choose,selected,job.externalTree);
                         job.check();
                         if(selected!=null)h.prioritizeFiles(priorities(info,files));
                         h.unsetFlags(TorrentFlags.UPLOAD_MODE);
@@ -239,6 +252,7 @@ final class Swarm {
                     }
                     if(taskId!=null&&stream==null&&files!=null&&!checking&&status.hasMetadata())
                         stream=BtStream.attach(taskId,h,info,dir,files);
+                    if(stream!=null&&!checking)stream.refresh(job,h,status);
                 }
                 Thread.sleep(500);
             }

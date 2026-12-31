@@ -7,10 +7,12 @@ work=$(mktemp -d)
 mkdir "$work/classes"
 trap 'rm -rf "$work"' EXIT
 manifest=android/AndroidManifest.xml
-apk="$out/xiugou-1.4.0.apk"
+version=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$manifest")
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo '版本号无效' >&2; exit 1; }
+apk="$out/xiugou-$version.apk"
 keys="${XG_KEYS:-$HOME/.config/xiugou-signing}"
 if [[ "${1:-}" == --media ]]; then
-  apk="$out/xiugou-media-1.4.0.apk"
+  apk="$out/xiugou-media-$version.apk"
   keys="${XG_MEDIA_KEYS:-$HOME/.config/xiugou-media-signing}"
   manifest="$work/AndroidManifest.xml"
   sed 's/package="io.github.spinor001.xiugou"/package="io.github.spinor001.xiugou.media"/;s/android:label="修狗快传"/android:label="修狗快传·媒体"/' android/AndroidManifest.xml >"$manifest"

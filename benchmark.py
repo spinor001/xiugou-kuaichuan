@@ -18,7 +18,8 @@ def api(**data):
 
 
 count = int(sys.argv[2]) if len(sys.argv) > 2 else 128
-job_id = api(op="add", urls=sys.argv[1], mode="auto", count=count)["ids"][0]
+# A benchmark explicitly requests a new copy, including on repeated runs.
+job_id = api(op="add", urls=sys.argv[1], mode="auto", count=count, repeat=True, auto_retry=False)["ids"][0]
 while True:
     job = next(j for j in api(op="list")["jobs"] if j["id"] == job_id)
     print(job["state"], job["done"], job["size"], job["peers"], job["speed"], flush=True)

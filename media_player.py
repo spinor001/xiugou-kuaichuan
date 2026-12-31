@@ -1,5 +1,6 @@
 """A single, app-owned native mpv window. The browser never gets raw mpv IPC."""
 import json
+import hashlib
 import math
 import os
 from pathlib import Path
@@ -74,8 +75,83 @@ class Player:
         self.lock = threading.RLock()
         self.proc = self.stream = self.route = None
         self.error = ''
+        self.history = self.queue = self.key = self.job = None
+        self.positions, self.settings = {}, {}
+        self.autoplay = self.remember = True
+        self.recorded = 0
 
-    def open(self, name, path=None, stream=None, host=None):
+    def configure(self, history):
+        with self.lock:
+            self.history = history
+            self.positions, self.settings = {}, {}
+            self.autoplay = self.remember = True
+            try:
+                data = json.loads(history.read_text())
+                self.positions = {k:v for k,v in data.get('positions', {}).items() if isinstance(v,dict)}
+                self.settings = {k:v for k,v in data.get('settings', {}).items() if k in LIMITS
+                                 and type(v) in (float, int) and LIMITS[k][0] <= v <= LIMITS[k][1]}
+                self.autoplay = data.get('autoplay', True) is True
+                self.remember = data.get('remember', True) is True
+            except (ValueError, OSError, TypeError, AttributeError):
+                pass
+
+    def _persist(self):
+        if not self.history:
+            return
+        while len(self.positions) > 200:
+            self.positions.pop(next(iter(self.positions)))
+        tmp = self.history.with_suffix('.tmp')
+        try:
+            tmp.write_text(json.dumps(dict(positions=self.positions, settings=self.settings,
+                                           remember=self.remember, autoplay=self.autoplay)))
+            tmp.chmod(0o600)
+            tmp.replace(self.history)
+        except OSError:
+            self.error = '无法保存播放记录，请检查磁盘空间'
+
+    def _checkpoint(self, data):
+        if not self.remember or not self.key or 'time-pos' not in data or not data.get('duration'):
+            return
+        t, duration = data['time-pos'], data['duration']
+        entry = self.positions.get(self.key, {})
+        # Reopen completed videos from the beginning. Allow short clips to resume too.
+        end = duration - min(8, duration*.04)
+        position = t if .5 < t < end and not data.get('eof-reached') else 0
+        if entry.get('time', 0) == position:
+            return  # Paused and completed windows can remain open for hours.
+        self.positions.pop(self.key, None)
+        entry['time'] = position
+        self.positions[self.key] = entry
+        self._persist()
+
+    def _follow(self, proc):
+        # Keep progress and autoplay working even when the browser tab is closed.
+        while True:
+            time.sleep(.65)
+            with self.lock:
+                if self.proc is not proc:
+                    return
+                data = self.status()
+                if time.monotonic()-self.recorded >= 3 or data.get('eof-reached'):
+                    self._checkpoint(data)
+                    self.recorded = time.monotonic()
+                if data.get('eof-reached') and self.autoplay and data.get('next') and not self.advanced:
+                    self.advanced = True
+                    try:
+                        self._advance(1)
+                    except (KeyError, OSError, ValueError):
+                        self.error = '下一集暂不可播放，请检查下载状态'
+                elif not data.get('eof-reached'):
+                    self.advanced = False
+
+    def _advance(self, delta):
+        if self.queue:
+            indices, pos, start = self.queue
+            if 0 <= pos+delta < len(indices):
+                return start(indices[pos+delta])
+        raise ValueError('没有更多可播放的文件')
+
+    def open(self, name, path=None, stream=None, host=None, key=None, job=None, queue=None):
         binary = executable()
         if not binary:
             raise ValueError('未找到 mpv，请先安装 mpv 再播放')
@@ -87,6 +163,13 @@ class Player:
             path = 'http://' + host + route
         with self.lock:
             self.stop()
+            if key is None and not stream:
+                stat = path.stat()
+                key = f'{path.resolve()}/{stat.st_size}/{stat.st_mtime_ns}'
+            self.key = hashlib.sha256(key.encode()).hexdigest() if key else None
+            self.job, self.queue = job, queue
+            self.recorded, self.advanced = 0, False
+            saved = self.positions.get(self.key, {}) if self.remember else {}
             tmp = tempfile.TemporaryDirectory(prefix='xg-mpv-', dir='/tmp')
             ipc = str(Path(tmp.name) / 'control')
             args = [binary, '--no-terminal', '--no-ytdl', '--no-load-unsafe-playlists',
@@ -97,6 +180,19 @@ class Player:
                 args += ['--cache=yes', '--demuxer-max-bytes=8MiB', '--demuxer-max-back-bytes=3MiB',
                          '--cache-pause-wait=1', '--network-timeout=70', '--no-save-position-on-quit',
                          '--no-resume-playback']
+            # Only explicit web controls override native mpv preferences.
+            args.extend(f'--{k}={v}' for k,v in self.settings.items())
+            t = saved.get('time', 0)
+            self.resumed_at = t if type(t) in (float, int) and 0 < t <= 365*86400 else 0
+            if self.resumed_at:
+                args += ['--no-resume-playback', '--start='+str(self.resumed_at)]
+            sub = saved.get('subtitle')
+            if isinstance(sub, str) and Path(sub).suffix.lower() in SUBS and Path(sub).is_file():
+                args.append('--sub-file='+sub)
+            for track in TRACKS:
+                selected = saved.get(track)
+                if selected == 'no' or (type(selected) is int and 1 <= selected <= 65535):
+                    args.append(f'--{track}={selected}')
             # Native configuration and user Lua scripts stay enabled, including
             # new local subtitle / sound / video controls on the next launch.
             try:
@@ -114,6 +210,7 @@ class Player:
             self.error = ''
             self.started = time.monotonic()
             threading.Thread(target=self._wait, args=(proc, tmp, stream), daemon=True).start()
+            threading.Thread(target=self._follow, args=(proc,), daemon=True).start()
             return {'id': self.id, 'name': self.name}
 
     def _wait(self, proc, tmp, stream):
@@ -134,6 +231,8 @@ class Player:
     def stop(self):
         with self.lock:
             proc, stream = self.proc, self.stream
+            if proc is not None and proc.poll() is None and self.key:
+                self._checkpoint(self.status())
             self.proc = self.stream = self.route = None
             self.error = ''
             if stream:
@@ -169,7 +268,12 @@ class Player:
         with self.lock:
             if not self.proc:
                 return {'active': False, 'message': self.error}
-            data = dict(active=True, id=self.id, name=self.name, stream=bool(self.stream))
+            data = dict(active=True, id=self.id, name=self.name, stream=bool(self.stream),
+                        remember=self.remember, autoplay=self.autoplay, job=self.job,
+                        resumed_at=self.resumed_at, message=self.error)
+            if self.queue:
+                indices, pos, _ = self.queue
+                data.update(episode=pos+1, episodes=len(indices), previous=pos>0, next=pos+1<len(indices))
             try:
                 rows = self._ipc([['get_property', k] for k in STATUS])
             except (OSError, ValueError):
@@ -197,13 +301,25 @@ class Player:
             if file is None:
                 return {}
             cmd = ['sub-add', str(file), 'select']
-        elif key != 'stop':
+        elif key not in ('stop', 'next', 'previous', 'remember', 'autoplay', 'clear_memory'):
             cmd = control(key, value)
         with self.lock:
             if not self.proc or session != self.id:
                 raise ValueError('当前播放已结束或已切换文件')
             if key == 'stop':
                 self.stop()
+            elif key in ('previous', 'next'):
+                return self._advance(1 if key == 'next' else -1)
+            elif key in ('remember', 'autoplay'):
+                if type(value) is not bool:
+                    raise ValueError('请指定开关状态')
+                setattr(self, key, value)
+                self._persist()
+            elif key == 'clear_memory':
+                self.positions.clear()
+                self.settings.clear()
+                self.remember = False
+                self._persist()
             else:
                 try:
                     answer = self._ipc([cmd])[0]
@@ -211,4 +327,14 @@ class Player:
                     raise ValueError('mpv 正在加载，请稍后重试')
                 if answer.get('error') != 'success':
                     raise ValueError('当前媒体暂时无法执行这项操作')
+                if key in LIMITS:
+                    self.settings[key] = value
+                elif self.key and self.remember:
+                    saved = self.positions.setdefault(self.key, {})
+                    if key in TRACKS:
+                        saved[key] = value
+                    elif key == 'subtitle':
+                        saved['subtitle'] = str(file)
+                        saved.pop('sid', None)
+                self._persist()
             return {}

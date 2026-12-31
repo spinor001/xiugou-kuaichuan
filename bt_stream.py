@@ -111,6 +111,8 @@ class Playback:
         self.reader = None
         self.pending = self.ready = None
         self.urgent = set()
+        self.current = self.requested = self.priority = 0
+        self.piece = -1
         self.normal = None
         self.release_at = self.min_bytes = None
         self.closed = False
@@ -130,6 +132,12 @@ class Playback:
                 if (status.total_payload_download >= self.min_bytes
                         or (self.release_at is not None and time.monotonic() >= self.release_at)):
                     self.restore()
+            if self.priority != self.requested and self.normal is None:
+                if self.priority:
+                    self.handle.file_priority(self.priority - 1, 4)
+                self.priority = self.requested
+                if self.priority:
+                    self.handle.file_priority(self.priority - 1, 6)
             # Bound the stale requests a slow peer may be serving on seek.
             # Keep the normal queue for high rates and non-streaming jobs.
             if self.reader is None or status.download_payload_rate >= 1536*1024:
@@ -145,12 +153,13 @@ class Playback:
             self.handle.piece_priority(n, 4)
         self.urgent.clear()
 
-    def replace(self, reader):
+    def replace(self, reader, index=0):
         with self.cv:
             if self.closed:
                 raise ConnectionAbortedError
             previous = self.reader
             self.reader = reader
+            self.current, self.piece = index, -1
             self.pending = self.ready = None
             self.clear()
             self.cv.notify_all()
@@ -182,6 +191,7 @@ class Playback:
         with self.cv:
             if self.reader is not reader:
                 raise ConnectionAbortedError
+            self.piece = piece
             # Keep a bounded window ahead of playback. Deadlines drive the
             # actual BT picker, not just the order in which bytes are served.
             ahead = min(12, max(1, 2*1024*1024 // self.block))
@@ -253,7 +263,7 @@ class Handler(BaseHTTPRequestHandler):
         sent = False
         try:
             if not head and pos < stop:
-                player.replace(self.connection)
+                player.replace(self.connection, int(index))
                 data = player.read(self.connection, pos // block, (stop-1) // block)
             self.send_response(206 if value is not None else 200)
             self.send_header('Accept-Ranges', 'bytes')
@@ -313,13 +323,66 @@ def report(**fields):
     print('DOGBT ' + json.dumps(fields, ensure_ascii=False), flush=True)
 
 
+def piece_map(flags, first, stop, cursor=-1):
+    """Summarize complete, partial and missing runs; never interpolate checked bytes."""
+    total = stop-first
+    width = min(96, total)
+    bins = []
+    for i in range(width):
+        a = first+total*i//width
+        b = first+total*(i+1)//width
+        confirmed = sum(flags[a:b])
+        bins.append('2' if confirmed == b-a else '1' if confirmed else '0')
+    return dict(bins=''.join(bins), count=total, checked=sum(flags[first:stop]),
+                cursor=(cursor-first)*width//total if first <= cursor < stop else -1)
+
+
+def summary(server, status, progress):
+    player = server.player
+    with player.cv:
+        index = (player.current if player.reader else 0) or player.requested or player.current
+        cursor = player.piece if player.reader else -1
+        preferred = player.requested
+    if index not in server.files:
+        index = next((i for i, (_,n,_) in server.files.items() if progress[i-1] < n),
+                     next(i for i, (_,n,_) in server.files.items() if n))
+    name, size, offset = server.files[index]
+    block = player.block
+    flags = status.pieces
+    start, end = offset//block, (offset+size+block-1)//block
+    # Libtorrent can drop its bitfield once the torrent has become a seed.
+    if status.is_seeding and len(flags) < end:
+        start, end, cursor = 0, end-start, cursor-start
+        flags = bytes([1]) * end
+    data = piece_map(flags, start, end, cursor)
+    data.update(index=index, name=name, priority=preferred, size=size, done=progress[index-1])
+    return data
+
+
+def policy(path, files):
+    try:
+        prefs = json.loads(path.read_text())
+        rate, priority = prefs['limit'], prefs['priority']
+        return (rate if type(rate) is int and 0 <= rate <= 1024**3 else 0,
+                priority if type(priority) is int and priority in files and files[priority][1] else 0)
+    except (KeyError, ValueError, OSError, TypeError):
+        return 0, 0
+
+
 def run(args):
     params, files, settings = parameters(args)
     info = params.ti
     size = sum(total for _, total, _ in files.values())
+    settings_path = args.catalog.with_suffix('.settings.json')
+    rate, preferred = policy(settings_path, files)
+    params.download_limit = rate or -1
+    if preferred:
+        params.file_priorities = [6 if i+1 == preferred else priority
+                                  for i, priority in enumerate(params.file_priorities)]
     session = lt.session(settings)
     handle = session.add_torrent(params)
     with Server(handle, info, files) as server:
+        server.player.requested = server.player.priority = preferred
         threading.Thread(target=server.serve_forever, args=(.05,), daemon=True).start()
         base = 'http://' + server.host + server.secret
         next_report = 0
@@ -335,6 +398,10 @@ def run(args):
                         next_report = 0
                 if time.monotonic() >= next_report:
                     next_report = time.monotonic() + .4
+                    new_rate, server.player.requested = policy(settings_path, files)
+                    if rate != new_rate:
+                        rate = new_rate
+                        handle.set_download_limit(rate)
                     status = handle.status()
                     limit = server.player.tick(status, request_limit)
                     if limit != request_limit:
@@ -350,8 +417,10 @@ def run(args):
                     checking = status.state in (lt.torrent_status.checking_files,
                                                 lt.torrent_status.checking_resume_data)
                     report(base=base, size=size, done=done, peers=status.num_peers,
+                           seeds=status.num_seeds, pieces=summary(server, status, progress), file_done=progress,
                            speed=status.download_payload_rate, error='',
-                           phase='校验已有分块' if checking else 'BT 边下边播')
+                           phase='校验已有分块' if checking else
+                           ('BT 边下边播' if status.num_peers else '寻找可用节点'))
                     if complete:
                         break
                 # Wake as soon as libtorrent delivers a verified piece instead

@@ -35,7 +35,7 @@ final class AdaptiveMedia {
         List<StreamManifest.Track> tracks=prepare(tx,url,dir,cap);
         tx.check();
         tx.phase="合并音视频";
-        if(dir.getUsableSpace()/2<tx.done.get())throw new IOException("请为合并和保存 MP4 预留空间");
+        if(dir.getUsableSpace()/(tx.externalTree?1:2)<tx.done.get())throw new IOException("请为合并和保存 MP4 预留空间");
         File tmp=new File(dir,"adaptive-mux.tmp");
         Files.deleteIfExists(tmp.toPath());
         try{
@@ -77,7 +77,7 @@ final class AdaptiveMedia {
         }
     }
     private static int effectivePort(URL u){return u.getPort()<0?u.getDefaultPort():u.getPort();}
-    private void close(HttpURLConnection c){sockets.remove(c);c.disconnect();}
+    private void close(HttpURLConnection c){sockets.remove(c);tx.close(c);}
     private void await(long until)throws IOException{
         while(true){
             check();
@@ -95,7 +95,7 @@ final class AdaptiveMedia {
             c.setInstanceFollowRedirects(false);c.setUseCaches(false);
             c.setRequestProperty("Accept-Encoding","identity");
             if(piece!=null&&piece.start>=0)c.setRequestProperty("Range","bytes="+piece.start+"-"+piece.end());
-            sockets.add(c);
+            tx.track(c);sockets.add(c);
             boolean keep=false;
             try{
                 int code=c.getResponseCode();
@@ -129,7 +129,7 @@ final class AdaptiveMedia {
             try{
                 HttpURLConnection c=open(url,piece);
                 try{return task.receive(c);}finally{close(c);}
-            }catch(Stop ex){throw ex;}
+            }catch(Stop|Transfer.BudgetExceeded ex){throw ex;}
             catch(IOException ex){
                 check();
                 if(attempt>=4)throw new IOException("点播请求重试失败，可稍后继续",ex);
@@ -143,7 +143,9 @@ final class AdaptiveMedia {
             if(c.getResponseCode()!=200||length>MAX_MANIFEST)throw new Stop("清单不完整或过大");
             try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
                 byte[] buf=new byte[16384];int n;
-                while((n=in.read(buf))!=-1){
+                while(length<0||out.size()<length){
+                    n=tx.readNetwork(in,buf,length<0?buf.length:(int)Math.min(buf.length,length-out.size()));
+                    if(n<0)break;
                     check();
                     if(out.size()+n>MAX_MANIFEST)throw new Stop("清单过大");
                     out.write(buf,0,n);
@@ -222,12 +224,12 @@ final class AdaptiveMedia {
                     byte[] buf=new byte[32768];
                     for(long skip=slice?p.start:0;skip>0;){
                         check();
-                        int n=in.read(buf,0,(int)Math.min(skip,buf.length));if(n<0)throw new EOFException();
+                        int n=tx.readNetwork(in,buf,(int)Math.min(skip,buf.length));if(n<0)throw new EOFException();
                         skip-=n;
                     }
                     while(expected<0||count<expected){
                         check();
-                        int n=in.read(buf,0,expected<0?buf.length:(int)Math.min(buf.length,expected-count));
+                        int n=tx.readNetwork(in,buf,expected<0?buf.length:(int)Math.min(buf.length,expected-count));
                         if(n<0)break;
                         out.write(buf,0,n);crc.update(buf,0,n);count+=n;tx.done.addAndGet(n);
                     }

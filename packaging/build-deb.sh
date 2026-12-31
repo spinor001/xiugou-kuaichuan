@@ -25,7 +25,7 @@ uv pip install --python "$py/bin/python3.12" --target "$dest" \
 rm -rf "$dest/bin" "$dest"/imageio_ffmpeg/binaries/ffmpeg-linux-*
 install -m755 "$py/bin/python3.12" "$app/bin/"
 tar -C "$py/lib" --exclude=site-packages --exclude=__pycache__ --exclude=ensurepip -cf - python3.12 | tar -C "$app/lib" -xf -
-install -m644 app.py index.html x_download.py bt_bootstrap.py bt_catalog.py bt_stream.py bt_proxy.py media_player.py http_transfer.py "$app/"
+install -m644 app.py index.html dashboard.css dashboard.js download_library.py x_download.py bt_bootstrap.py bt_catalog.py bt_stream.py bt_proxy.py media_player.py http_transfer.py "$app/"
 install -Dm755 packaging/$name "$root/usr/bin/$name"
 install -Dm644 packaging/$name.desktop "$root/usr/share/applications/$name.desktop"
 install -Dm644 packaging/$name.service "$root/usr/lib/systemd/user/$name.service"
@@ -40,7 +40,7 @@ Priority: optional
 Architecture: amd64
 Maintainer: spinor001 <spinor001@users.noreply.github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
-Depends: libc6 (>= 2.35), ca-certificates, systemd, systemd-sysv, curl, xdg-utils, ffmpeg, libnotify-bin, mpv, zenity, libstdc++6, libgcc-s1
+Depends: libc6 (>= 2.35), ca-certificates, systemd, systemd-sysv, curl, xdg-utils, libglib2.0-bin, ffmpeg, libnotify-bin, mpv, zenity, libstdc++6, libgcc-s1
 Homepage: https://github.com/spinor001/xiugou-kuaichuan
 Description: 修狗快传 - local desktop download manager
  Desktop download manager with aria2, yt-dlp, libtorrent and mpv.

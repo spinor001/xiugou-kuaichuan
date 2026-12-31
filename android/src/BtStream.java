@@ -26,6 +26,7 @@ final class BtStream {
         private final long offset;
         private final File file;
         private final String ext,type;
+        private volatile int percent=-1;
 
         Entry(int index,String name,long size,long offset,File file){
             this.index=index;this.name=name;this.size=size;this.offset=offset;this.file=file;
@@ -83,6 +84,24 @@ final class BtStream {
         if(s!=null)s.abort();
     }
 
+    static String describe(String id,int index){
+        BtStream s=streams.get(id);
+        Entry e=s==null?null:s.files.get(index);
+        if(e==null||s.detached)return "任务已结束";
+        String prefix=index==s.playing?"播放优先 · ":index==s.preferred?"优先下载 · ":"";
+        BtProgress map=s.progress;
+        if(map==null||e.percent<0)return prefix+"等待分片信息";
+        return prefix+(e.percent==100?"已校验完成":"已校验 "+e.percent+"%"+
+                (map.online==0?" · 暂无连接":" · 已连接 "+map.online));
+    }
+    static void priority(String id,int index){
+        BtStream s=streams.get(id);
+        if(s==null||s.detached||index!=-1&&!s.files.containsKey(index))return;
+        Transfer job=s.transfer;
+        if(job!=null)job.priority=index;
+        s.preferred=index;
+    }
+
     interface Pieces {
         boolean have(int piece);
         void boost(int piece,int deadlineMs);
@@ -115,31 +134,68 @@ final class BtStream {
 
     private final String id;
     private final List<Entry> entries;
+    private final Map<Integer,Entry> files=new HashMap<>();
+    private volatile Transfer transfer;
+    private volatile int preferred=-1,playing=-1;
+    private volatile BtProgress progress;
+    private int snapshotCount=-1;
+    private long snapshotAt;
     private final int pieceLength;
     private final Set<Lease> leases=new HashSet<>();
     private Map<Integer,Integer> window=Collections.emptyMap();
     private Pieces pieces;
     private volatile boolean detached;
-    private boolean complete;
+    private volatile boolean complete;
 
     BtStream(String id,int pieceLength,List<Entry> files,Pieces pieces){
         this.id=id;this.pieceLength=pieceLength;this.pieces=pieces;
         List<Entry> playable=new ArrayList<>();
         for(Entry e:files){
-            if(e.type!=null&&e.size>0&&e.offset>=0&&e.size<=Long.MAX_VALUE-e.offset
-                    &&pieceLength>0&&(e.offset+e.size-1)/pieceLength<Integer.MAX_VALUE)playable.add(e);
+            if(e.size<=0||e.offset<0||e.size>Long.MAX_VALUE-e.offset||
+                    pieceLength<=0||(e.offset+e.size-1)/pieceLength>=Integer.MAX_VALUE)continue;
+            this.files.put(e.index,e);
+            if(e.type!=null)playable.add(e);
         }
         entries=Collections.unmodifiableList(playable);
-        if(!entries.isEmpty()){
+        if(!this.files.isEmpty()){
             BtStream old=streams.put(id,this);
             if(old!=null)old.abort();
         }
+    }
+
+    /** Called by the torrent worker, never from the UI or the HTTP readers. */
+    void refresh(Transfer job,TorrentHandle handle,TorrentStatus status){
+        if(detached)return;
+        transfer=job;
+        preferred=job.priority;
+        long now=System.nanoTime();
+        if(progress==null||now-snapshotAt>=TimeUnit.SECONDS.toNanos(1)){
+            snapshotAt=now;
+            if(snapshotCount!=status.numPieces()||progress==null||progress.online!=status.numPeers()||
+                    progress.seeds!=status.numSeeds()){
+                PieceIndexBitfield bits=handle.status(TorrentHandle.QUERY_PIECES).pieces();
+                int n=bits.size();
+                BitSet verified=new BitSet(n);
+                if(n>0){
+                    for(int i=0;i<n;i++)if(bits.getBit(i))verified.set(i);
+                    snapshotCount=verified.cardinality();
+                    update(new BtProgress(verified,pieceLength,status.numPeers(),status.numSeeds()));
+                }
+            }
+        }
+        synchronized(this){schedule();}
+    }
+
+    void update(BtProgress next){
+        for(Entry e:files.values())e.percent=next.view(e.offset,e.size).percent;
+        progress=next;
     }
 
     private synchronized Lease acquire(int index)throws IOException{
         if(!detached)for(Entry e:entries)if(e.index==index){
             Lease l=new Lease(this,e);
             leases.add(l);
+            playing=index;
             try{
                 schedule();
                 l.listener.start();
@@ -155,6 +211,7 @@ final class BtStream {
     /** Stop native access under the same lock as havePiece and deadline changes. */
     synchronized void quiesce(){
         detached=true;
+        transfer=null;
         pieces=null;
         window=Collections.emptyMap();
         notifyAll();
@@ -187,14 +244,29 @@ final class BtStream {
     private void schedule(){
         if(detached)return;
         Map<Integer,Integer> next=new LinkedHashMap<>();
-        int lookahead=Math.max(2,Math.min(24,4*1024*1024/pieceLength));
         for(Lease l:leases){
             int first=piece(l.entry,0),last=piece(l.entry,l.entry.size-1);
             demand(next,first,100);
             demand(next,last,200);
             for(Cursor c:l.readers)demand(next,c.piece,500);
             int start=l.lastPiece;
+            // Keep the default 24 deadlines even on very small pieces. Allow
+            // a larger user-selected window without flooding the native queue.
+            int slots=Math.min(64,l.lookaheadMiB*6);
+            int lookahead=Math.max(1,Math.min(slots,l.lookaheadMiB*1024*1024/pieceLength));
             for(int i=0;i<lookahead&&i<=last-start;i++)demand(next,start+i,i*120);
+        }
+        // A user-pinned episode gets a rolling window even before it is opened.
+        // The active player keeps tighter deadlines than this background window.
+        Entry pin=files.get(preferred);
+        if(pin!=null){
+            BtProgress snapshot=progress;
+            int p=piece(pin,0),last=piece(pin,pin.size-1);
+            for(int i=0;i<16&&p<=last;i++,p++){
+                if(snapshot!=null)p=snapshot.nextMissing(p);
+                if(p>last)break;
+                demand(next,p,3000+i*200);
+            }
         }
         for(int p:window.keySet())if(!next.containsKey(p))pieces.reset(p);
         for(Map.Entry<Integer,Integer> e:next.entrySet()){
@@ -252,6 +324,7 @@ final class BtStream {
     }
     private synchronized void release(Lease l){
         leases.remove(l);
+        if(l.entry.index==playing)playing=leases.isEmpty()?-1:leases.iterator().next().entry.index;
         schedule();
         if(detached&&leases.isEmpty())streams.remove(id,this);
         notifyAll();
@@ -279,6 +352,9 @@ final class BtStream {
         private FileChannel channel;
         private int lastPiece;
         private Cursor foreground;
+        private volatile int lookaheadMiB=4;
+        private BtProgress lastSnapshot;
+        private BtProgress.FileView view;
 
         private Lease(BtStream source,Entry entry)throws IOException{
             this.source=source;this.entry=entry;
@@ -292,6 +368,24 @@ final class BtStream {
         }
 
         boolean isClosed(){return closed;}
+        void lookahead(int mib){lookaheadMiB=Math.min(16,Math.max(1,mib));}
+        BtProgress.FileView view(){
+            BtProgress now=source.progress;
+            if(source.complete)return new BtProgress.FileView(entry.size,entry.size,new float[]{0,1});
+            if(now!=null&&now!=lastSnapshot){
+                lastSnapshot=now;
+                view=now.view(entry.offset,entry.size);
+            }
+            return view;
+        }
+        long contiguous(long elapsed,long duration){
+            if(duration<=0||elapsed<0||elapsed>=duration)return 0;
+            long at=(long)(entry.size*(double)elapsed/duration);
+            if(source.complete)return entry.size-at;
+            BtProgress now=source.progress;
+            return now==null?0:now.contiguous(entry.offset,entry.size,at);
+        }
+        int online(){BtProgress now=source.progress;return now==null?0:now.online;}
         public void close(){
             synchronized(source){
                 if(closed)return;

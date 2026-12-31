@@ -7,6 +7,7 @@ import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
+import org.json.JSONArray;
 import org.libtorrent4j.*;
 import org.libtorrent4j.swig.settings_pack;
 import org.libtorrent4j.swig.torrent_flags_t;
@@ -231,6 +232,58 @@ public final class BtStreamTest {
         return s;
     }
 
+    private static void playback(File root)throws Exception{
+        PlaybackState saved=new PlaybackState();
+        saved.position=15000;saved.length=30000;saved.audio=2;saved.subtitle=-1;
+        saved.audioMs=300;saved.subtitleMs=-120;saved.secondMs=790;
+        PlaybackState restored=PlaybackState.read(saved.encode());
+        check(restored.resume(30000)==15000,"bookmark");
+        check(restored.audio==2&&restored.subtitle==-1,"tracks");
+        check(restored.audioMs==300&&restored.subtitleMs==-120&&restored.secondMs==790,"track delays");
+        check(restored.resume(50000)==0,"recycled URI");
+        restored.position=29500;
+        check(restored.resume(30000)==0&&PlaybackState.read("bad").resume(30000)==0,"stale bookmark");
+        JSONArray files=new JSONArray()
+            .put(new JSONArray().put("one.mp4").put("content://local/1"))
+            .put(new JSONArray().put("notes.txt").put("content://local/2"))
+            .put(new JSONArray().put("remote.mp4").put("https://example.invalid/hidden"))
+            .put(new JSONArray().put("two.mkv").put("content://local/3"));
+        PlaybackQueue queue=PlaybackQueue.local(files,3);
+        check(queue.position==1&&queue.items.size()==2&&queue.items.get(0).name.equals("one.mp4"),"ordered playlist");
+        String token=PlaybackQueue.retain(queue);
+        check(PlaybackQueue.find(token)==queue&&token.length()<64,"Binder token");
+        PlaybackQueue.forget(token);
+        check(PlaybackQueue.find(token)==null,"released playlist");
+        BitSet pieces=new BitSet();pieces.set(0,2);pieces.set(3);
+        BtProgress snapshot=new BtProgress(pieces,100,3,1);
+        BtProgress.FileView view=snapshot.view(51,300);
+        check(view.verified==200&&view.percent==66,"clip partial first and last pieces");
+        check(view.ranges.length==4&&view.ranges[0]==0&&view.ranges[3]==1,"verified ranges");
+        check(snapshot.contiguous(51,300,100)==49&&snapshot.contiguous(51,300,210)==0,"gap");
+        check(snapshot.contiguous(51,300,280)==20&&snapshot.contiguous(51,300,300)==0,"tail");
+        Fake fake=new Fake();
+        BtStream stream=new BtStream("episodes",P,Arrays.asList(
+            new BtStream.Entry(1,"folder/a.mp4",P*50,0,new File(root,"A")),
+            new BtStream.Entry(3,"folder/b.mp4",P*50,P*50,new File(root,"B"))),fake);
+        PlaybackQueue shows=PlaybackQueue.torrent("episodes",3);
+        PlaybackQueue.retain(shows);
+        try{
+            check(shows.position==1&&shows.items.get(0).index==1,"file indices and order");
+            try(BtStream.Lease a=BtStream.open("episodes",1)){
+                check(fake.deadlines.containsKey(0)&&!fake.deadlines.containsKey(50),"episode 1 window");
+                check(BtStream.describe("episodes",1).contains("播放优先"),"active episode");
+            }
+            try(BtStream.Lease b=BtStream.open("episodes",3)){
+                check(!fake.deadlines.containsKey(0)&&fake.deadlines.containsKey(50),"episode switch");
+                BitSet verified=new BitSet();verified.set(50,55);
+                stream.update(new BtProgress(verified,P,2,0));
+                check(b.view().percent==10&&b.contiguous(0,1000)==P*5&&b.online()==2,"episode buffer");
+                PlaybackQueue.published(null,"episodes","folder/b.mp4","content://local/3");
+                check(shows.items.get(1).key().equals(queue.items.get(1).key()),"published identity");
+            }
+        }finally{stream.abort();PlaybackQueue.forget(shows.token);}
+    }
+
     private static void nativeTransfer(File root,byte[] media)throws Exception{
         File seedDir=new File(root,"seed"),dest=new File(root,"dest");
         File base=new File(seedDir,"demo");
@@ -267,6 +320,12 @@ public final class BtStreamTest {
             TorrentHandle h=client.find(hash);
             h.setDownloadLimit(1024*1024);
             stream=BtStream.attach("native",h,info,dest,Collections.singletonList(Swarm.choices(info).get(1)));
+            Transfer settings=new Transfer();settings.priority=1;
+            stream.refresh(settings,h,h.status(true));
+            eventually(()->h.piecePriority(2)==Priority.TOP_PRIORITY,"user priority");
+            BtStream.priority("native",-1);
+            stream.refresh(settings,h,h.status(true));
+            eventually(()->h.piecePriority(2)==Priority.DEFAULT,"restore auto priority");
             int position=90*P-PREFIX+211;
             try(BtStream.Lease player=BtStream.open("native",1)){
                 eventually(()->h.piecePriority(2)==Priority.TOP_PRIORITY&&h.piecePriority(count-1)==Priority.TOP_PRIORITY,
@@ -281,6 +340,9 @@ public final class BtStreamTest {
                     h.swig().connect_peer(new TcpEndpoint("127.0.0.1",port).swig());
                     r.expect(media,position,P+1);
                     check(h.havePiece(90)&&h.havePiece(91),"native verified pieces");
+                    Thread.sleep(1050);
+                    stream.refresh(settings,h,h.status(true));
+                    check(player.view()!=null&&player.view().verified>=P*2,"native range snapshot");
                     System.out.println("Native seek served "+(P+1)+" bytes with "+h.status(true).totalWantedDone()+
                             "/"+SIZE+" media bytes verified");
                 }
@@ -301,6 +363,7 @@ public final class BtStreamTest {
         File root=Files.createTempDirectory("bt-stream-").toFile();
         try{
             byte[] media=new byte[SIZE];new Random(713).nextBytes(media);
+            playback(root);
             loopback(root,media);
             if(Arrays.asList(args).contains("--native"))nativeTransfer(root,media);
             System.out.println(checks+" BT stream checks passed");

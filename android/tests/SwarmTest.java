@@ -44,6 +44,10 @@ public final class SwarmTest {
         Swarm.checkSpace(large*2,large,0);
         Swarm.checkSpace(large+512,large,large-512);
         Swarm.checkSpace(large,large,large);
+        Swarm.checkSpace(large-1,large,1,true);
+        rejects(()->Swarm.checkSpace(large-2,large,1,true));
+        check(Swarm.rateLimit(0)==0&&Swarm.rateLimit(-1)==0);
+        check(Swarm.rateLimit(500000)==500000&&Swarm.rateLimit(large)==Integer.MAX_VALUE);
         System.out.println(checks+" magnet and BT checks passed");
     }
 }

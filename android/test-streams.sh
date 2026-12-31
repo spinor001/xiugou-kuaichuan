@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Optional end-to-end tests of HTTP playlist resolution and ordered, decodable fragments.
-# XG_MUX_APK=dist/xiugou-1.4.0.apk also checks the actual Android muxer on a running emulator.
+# XG_MUX_APK=dist/xiugou-1.5.0.apk also checks the actual Android muxer on a running emulator.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${ANDROID_JAR:?Set ANDROID_JAR to the Android 35 platform jar}"
@@ -16,7 +16,7 @@ cleanup(){
 trap cleanup EXIT
 mkdir -p "$work/classes" "$work/fixtures"/{dash,list}
 javac --release 8 -cp "$ANDROID_JAR:$PWD/.deps/jcodec.jar" -d "$work/classes" \
-  android/src/{AdaptiveMedia,StreamManifest,StreamMuxer,Mp4Timing,TsMp4,Transfer}.java android/tests/AdaptiveMediaTest.java
+  android/src/{AdaptiveMedia,StreamManifest,StreamMuxer,Mp4Timing,TsMp4,Transfer,DownloadName}.java android/tests/AdaptiveMediaTest.java
 if [[ -n "${XG_MUX_APK:-}" ]]; then
   test -s "$XG_MUX_APK"
   test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1

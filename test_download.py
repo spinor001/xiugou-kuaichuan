@@ -66,8 +66,11 @@ class TestDownload(unittest.TestCase):
     def download(self, count, name="test.bin", pause=False):
         t = time.monotonic()
         with app.lock:
-            app.action(dict(op="add", urls=self.url+name, mode="auto", count=count))
-            job = list(app.jobs.values())[-1]
+            old = set(app.jobs)
+            result = app.action(dict(op="add", urls=self.url+name, mode="auto", count=count, repeat=True))
+            self.assertEqual(len(result["ids"]), 1)
+            self.assertNotIn(result["ids"][0], old)
+            job = app.jobs[result["ids"][0]]
         if pause:
             time.sleep(1.6)
             self.assertGreater(job["speed"], 0)

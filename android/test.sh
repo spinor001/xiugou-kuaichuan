@@ -14,6 +14,9 @@ javac --release 8 -cp "$cp" -d "$work" android/src/*.java android/tests/*.java
 java -cp "$work:$cp" io.github.spinor001.xiugou.XMediaTest "$@"
 java -cp "$work:$cp" io.github.spinor001.xiugou.GifCopyTest
 java -cp "$work:$cp" io.github.spinor001.xiugou.SwarmTest
+java -cp "$work:$cp" io.github.spinor001.xiugou.DownloadNameTest
+java -cp "$work:$cp" io.github.spinor001.xiugou.DownloadPolicyTest
+java -cp "$work:$cp" io.github.spinor001.xiugou.LibraryIndexTest
 java -cp "$work:$cp" io.github.spinor001.xiugou.TransferTest
 if [[ -f .deps/lt/lib/x86_64/libtorrent4j.so && "$(uname -sm)" == "Linux x86_64" ]]; then
   java -Djava.library.path=.deps/lt/lib/x86_64 -cp "$work:$cp" io.github.spinor001.xiugou.BtStreamTest --native

@@ -1,5 +1,6 @@
 """Resolve ordered public X media, then download each file into the job directory."""
 import json
+import signal
 import shutil
 import re
 import subprocess
@@ -189,9 +190,15 @@ def gif_copy(path):
 
 def download(source, args, with_gif=False):
     count = args[args.index("-x")+1]
-    limit = int(count)
-    if args[0] == "--connections":
-        limit, args = int(args[1]), args[2:]
+    connections, rate = int(count), 0
+    while args[0] in ("--connections", "--limit"):
+        if args[0] == "--connections":
+            connections = int(args[1])
+        else:
+            rate = int(args[1])
+        args = args[2:]
+    if rate and not any(a.startswith("--max-download-limit") for a in args):
+        args = [*args, f"--max-download-limit={rate}"]
     items = resolve(source)
     print("TRANSFER", flush=True)
     failed = []
@@ -206,13 +213,16 @@ def download(source, args, with_gif=False):
             cmd = [sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-playlist",
                    "--abort-on-unavailable-fragments", "--newline", "--no-colors",
                    "--progress-template", "download:DOG %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.speed)s",
-                   "--ffmpeg-location", ff, "-N", count, "--no-hls-use-mpegts", "--remux-video", "mp4",
+                   "--ffmpeg-location", ff, "-N", "1" if rate else count,
+                   *(["--limit-rate", str(rate)] if rate else []),
+                   "--no-hls-use-mpegts", "--remux-video", "mp4",
                    "-o", item.name, "--", item.url]
         elif Path(item.name+".aria2").is_file():
             cmd = [*args, "-o", item.name, "--", item.url]
         else:
             cmd = [sys.executable, str(Path(__file__).resolve().with_name("http_transfer.py")),
-                   "--connections", str(limit), "--state-dir", str(Path(".xg-parts")/item.name),
+                   "--connections", str(connections), "--limit", str(rate),
+                   "--state-dir", str(Path(".xg-parts")/item.name),
                    "--output", item.name, "--", item.url]
         # A retry of a multi-attachment post can reuse atomically published files.
         if (not Path(item.name).is_file() or Path(item.name+".aria2").exists()) and subprocess.run(cmd).returncode:
@@ -228,6 +238,7 @@ def download(source, args, with_gif=False):
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
         args = sys.argv[2:]
         gif = args[0] == "--gif"
