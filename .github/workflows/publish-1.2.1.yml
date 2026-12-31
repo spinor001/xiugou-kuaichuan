@@ -1,0 +1,43 @@
+name: Publish v1.2.1
+on:
+  push:
+    branches: [android-v1.2.1]
+    paths: [.github/workflows/publish-1.2.1.yml]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify package and publish signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          sha256sum -c xiugou-1.2.1.apk.sha256
+          echo '39a424c8ec4ed064517104477e19eaca94be851e94239ab3665a8f622f53ff55  xiugou-1.2.1.apk' | sha256sum -c
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          ### 磁力链接与 BT 下载
+
+          - 桌面版探测多个 DHT 入口，复用节点缓存。Android 在 DHT 首次连通后按需重新查找节点。
+          - 对于没有指定来源的公开磁链，可手动补充 HTTPS Tracker。此项默认关闭，勾选会向列出的服务发送资源哈希和 IP 地址。私有资源请勿勾选。
+          - 显示获取元数据的等待时间与连接情况。180 秒仍未取得元数据时提示排查方向，不限制文件传输时长。下载仍需在线节点提供内容。
+
+          ### 安装
+
+          - Android 10 及以上使用 xiugou-1.2.1.apk。使用原签名，可从 v1.1.0 覆盖升级。已包含 v1.2.0 的 X 图片、动图与视频功能，可与「修狗快传·媒体」共存，两者任务记录独立。
+          - Ubuntu amd64 安装包与校验文件由 Linux 工作流在测试通过后添加。
+          NOTES
+          gh release create v1.2.1 xiugou-1.2.1.apk xiugou-1.2.1.apk.sha256 --target 5a37764412d57d6c796605d0596abeb323238bbd --latest --title '修狗快传 v1.2.1 · 纯磁链下载与节点发现' --notes-file "$RUNNER_TEMP/notes.md"
+  linux:
+    needs: release
+    permissions:
+      contents: write
+    uses: spinor001/xiugou-kuaichuan/.github/workflows/linux-deb.yml@5a37764412d57d6c796605d0596abeb323238bbd
+    with:
+      tag: v1.2.1
