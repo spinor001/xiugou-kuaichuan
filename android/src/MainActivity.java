@@ -3,6 +3,8 @@ package io.github.spinor001.xiugou;
 import android.app.*;
 import android.content.*;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.net.Uri;
 import android.os.*;
 import android.view.*;
@@ -23,6 +25,7 @@ public class MainActivity extends Activity {
     private EditText input;
     private Button add;
     private Spinner threads;
+    private static final int[] CAPS={128,1,4,8,16,32,64};
     private TextView message;
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private GradientDrawable bg(int color){
@@ -59,8 +62,8 @@ public class MainActivity extends Activity {
         LinearLayout options=new LinearLayout(this);
         threads=new Spinner(this);
         threads.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,
-            new String[]{"单连接","4 路加速","8 路加速","16 路加速"}));
-        threads.setSelection(2);
+            new String[]{"智能 ≤128 路","单连接","最多 4 路","最多 8 路","最多 16 路","最多 32 路","最多 64 路"}));
+        threads.setSelection(0);
         options.addView(threads,new LinearLayout.LayoutParams(0,dp(52),1));
         options.addView(button("选择 BT 种子",false,v->{
             Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
@@ -112,29 +115,35 @@ public class MainActivity extends Activity {
         confirm(links,x,bt);
     }
     private void confirm(Set<String> links,boolean x,boolean bt){
-        if(!x&&!bt){start(links,false);return;}
+        if(!x&&!bt){start(links,false,false);return;}
         String notice=(x?"公开 X 帖子的作者和编号将发送给第三方 api.fxtwitter.com 获取媒体地址。整帖下载全部，带 /photo/N 或 /video/N 只下载第 N 项。\n":"")
             +(bt?"BT 下载期间会向其他节点公开网络地址并上传数据，完成后停止做种。请留意流量和可用空间。\n":"");
         AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("确认下载");
         CheckBox extra=new CheckBox(this);
         extra.setChecked(false);
-        if(links.stream().anyMatch(Swarm::canAddTrackers)){
+        CheckBox choose=new CheckBox(this);
+        if(bt){
             extra.setText("仅本批次为无 Tracker 的公开磁链补充节点来源");
             extra.setTextSize(15);
             LinearLayout panel=column();
             panel.setPadding(dp(20),dp(12),dp(20),dp(8));
             put(panel,text(notice+"请仅下载有权保存的内容。",15,INK),0);
-            put(panel,extra,12);
-            put(panel,text("勾选后，以下公共 Tracker 将收到资源哈希和你的 IP。私有资源请勿勾选。\n"+
-                String.join("、",Swarm.TRACKER_HOSTS),14,GREY),5);
+            choose.setText("多文件种子先选文件，再下载");
+            choose.setTextSize(15);
+            put(panel,choose,8);
+            if(links.stream().anyMatch(Swarm::canAddTrackers)){
+                put(panel,extra,6);
+                put(panel,text("勾选后，以下公共 Tracker 将收到资源哈希和你的 IP。私有资源请勿勾选。\n"+
+                    String.join("、",Swarm.TRACKER_HOSTS),14,GREY),5);
+            }
             ScrollView scroll=new ScrollView(this);
             scroll.addView(panel);
             dialog.setView(scroll);
         }else dialog.setMessage(notice+"请仅下载有权保存的内容。");
-        dialog.setPositiveButton("同意并下载",(d,w)->start(links,extra.isChecked()))
+        dialog.setPositiveButton("同意并下载",(d,w)->start(links,extra.isChecked(),choose.isChecked()))
             .setNegativeButton("取消",null).show();
     }
-    private void start(Set<String> links,boolean extraTrackers){
+    private void start(Set<String> links,boolean extraTrackers,boolean choose){
         int n=0;
         for(String url:links){
             Uri u=Uri.parse(url);
@@ -151,8 +160,13 @@ public class MainActivity extends Activity {
             }
             Intent job=new Intent(this,DownloadService.class).putExtra("url",url).putExtra("name",name)
                 .putExtra("extraTrackers",extraTrackers&&Swarm.canAddTrackers(url))
-                .putExtra("count",new int[]{1,4,8,16}[threads.getSelectedItemPosition()]).putExtra("bt",bt).putExtra("gif",gif.isChecked());
-            if(url.startsWith("content:"))job.setData(u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                .putExtra("choose",choose&&bt).putExtra("count",CAPS[threads.getSelectedItemPosition()]).putExtra("bt",bt).putExtra("gif",gif.isChecked());
+            if(url.startsWith("content:")){
+                // Release the picker permission once the private .torrent copy has been made.
+                try{getContentResolver().takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION);}
+                catch(SecurityException temporaryGrant){/* providers may grant access only for this session */}
+                job.setData(u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
             try{startForegroundService(job);n++;}catch(RuntimeException e){message.setText("系统阻止后台下载，请重新打开应用");return;}
         }
         message.setText("已提交 "+n+" 个任务 · 保存到 Download/修狗快传");
@@ -164,19 +178,127 @@ public class MainActivity extends Activity {
         put(row,text(title,16,INK),0);put(row,text(label,13,GREY),6);put(list,row,10);
         return row;
     }
+    private void resumeTask(SavedTask task){
+        if(DownloadService.active.containsKey(task.id)||SavedTask.load(this,task.id)==null)return;
+        try{startForegroundService(new Intent(this,DownloadService.class).putExtra("resume",task.id));}
+        catch(RuntimeException e){message.setText("无法启动下载服务，请重新打开应用");}
+    }
+    private void chooseFiles(SavedTask task){
+        message.setText("正在读取文件列表…");
+        new Thread(()->{
+            try{
+                List<Swarm.Choice> files=Swarm.choices(task.metadata(this));
+                runOnUiThread(()->{
+                    if(isFinishing()||isDestroyed())return;
+                    message.setText("选择需要的文件");
+                    String[] entries=new String[files.size()];
+                    boolean[] checked=new boolean[files.size()];
+                    for(int k=0;k<files.size();k++){
+                        Swarm.Choice f=files.get(k);
+                        entries[k]=f.path+"  ·  "+size(f.size);
+                        checked[k]=task.selected==null||task.selected.get(f.index);
+                    }
+                    AlertDialog dialog=new AlertDialog.Builder(this).setTitle("选择 BT 文件")
+                        .setMultiChoiceItems(entries,checked,(d,n,check)->{
+                            checked[n]=check;
+                            updateSelection((AlertDialog)d,checked.length);
+                        })
+                        .setNegativeButton("返回",null).setNeutralButton("全不选",null)
+                        .setPositiveButton("下载所选",null).show();
+                    // The stock adapter only binds visible rows. Include off-screen files too.
+                    for(int k=0;k<checked.length;k++)dialog.getListView().setItemChecked(k,checked[k]);
+                    updateSelection(dialog,checked.length);
+                    Button toggle=dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+                    toggle.setOnClickListener(v->{
+                        boolean all=true;
+                        for(boolean b:checked)all&=b;
+                        Arrays.fill(checked,!all);
+                        for(int k=0;k<checked.length;k++)dialog.getListView().setItemChecked(k,!all);
+                        updateSelection(dialog,checked.length);
+                    });
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                        BitSet selection=new BitSet();
+                        for(int k=0;k<checked.length;k++)if(dialog.getListView().isItemChecked(k))selection.set(files.get(k).index);
+                        if(selection.isEmpty()){
+                            Toast.makeText(this,"请至少选择一个文件",Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        dialog.dismiss();
+                        if(DownloadService.active.containsKey(task.id)||SavedTask.load(this,task.id)==null)return;
+                        task.selected=selection;task.state="已暂停";task.save(this);
+                        resumeTask(task);
+                    });
+                });
+            }catch(Exception|LinkageError e){
+                runOnUiThread(()->message.setText("文件列表不可用，请重新添加种子"));
+            }
+        },"torrent-files").start();
+    }
+    private void controls(LinearLayout row,String action,View.OnClickListener primary,View.OnClickListener remove){
+        LinearLayout group=new LinearLayout(this);
+        group.addView(button(action,false,primary),new LinearLayout.LayoutParams(0,dp(48),1));
+        LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,dp(48),1);
+        params.leftMargin=dp(8);
+        group.addView(button("取消并删除",false,v->new AlertDialog.Builder(this)
+            .setMessage("删除任务和未完成的临时文件？已保存的文件会保留。")
+            .setPositiveButton("删除",(d,w)->{remove.onClick(v);refresh();})
+            .setNegativeButton("返回",null).show()),params);
+        put(row,group,10);
+    }
+    private String eta(long seconds){
+        if(seconds<60)return seconds+" 秒";
+        if(seconds<3600)return seconds/60+" 分 "+seconds%60+" 秒";
+        return seconds/3600+" 小时 "+seconds/60%60+" 分";
+    }
+    private void updateSelection(AlertDialog dialog,int total){
+        int n=dialog.getListView().getCheckedItemCount();
+        Button save=dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        save.setText("下载所选 ("+n+")");
+        save.setEnabled(n>0);
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setText(n==total?"全不选":"全选");
+    }
+    private View trend(long[] rates){
+        View view=new View(this){
+            final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+            protected void onDraw(Canvas canvas){
+                long high=1;
+                for(long sample:rates)high=Math.max(high,sample);
+                p.setColor(BLUE);p.setStrokeWidth(dp(2));p.setStrokeCap(Paint.Cap.ROUND);
+                float dx=(float)(getWidth()-dp(4))/(rates.length-1);
+                float dy=(float)(getHeight()-dp(4))/high;
+                float bottom=getHeight()-dp(2);
+                for(int k=1;k<rates.length;k++)
+                    canvas.drawLine(dp(2)+(k-1)*dx,bottom-rates[k-1]*dy,dp(2)+k*dx,bottom-rates[k]*dy,p);
+            }
+        };
+        view.setMinimumHeight(dp(30));view.setContentDescription("近期下载速度趋势");return view;
+    }
     private void refresh(){
         list.removeAllViews();
         for(DownloadService.Job job:DownloadService.active.values()){
             Transfer t=job.tx;
-            String stats=size(t.done.get())+(t.total>0?" / "+size(t.total):"");
-            LinearLayout row=card(job.name,t.phase+" · "+size(job.rate())+"/s\n"+stats);
+            long rate=job.rate(),done=t.done.get(),total=t.total;
+            String stats=size(done)+(total>0?" / "+size(total):"");
+            if(total>done&&rate>0)stats+=" · 约剩 "+eta((total-done-1)/rate+1);
+            String phase=job.pause?"正在暂停":job.discard?"正在删除":t.phase;
+            if(!job.task.bt&&t.activeParts>0)phase+=" · 并行 "+t.activeParts+" 路";
+            if(t.retries>0)phase+=" · 重试 "+t.retries;
+            LinearLayout row=card(job.name,phase+" · "+size(rate)+"/s\n"+stats);
             ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
-            bar.setIndeterminate(t.total<=0);
-            if(t.total>0)bar.setProgress((int)(100.0*t.done.get()/t.total));
+            bar.setIndeterminate(total<=0);
+            if(total>0)bar.setProgress((int)(100.0*done/total));
             put(row,bar,8);
-            if(!t.cancelled)put(row,button("取消下载",false,v->{
-                t.phase="正在取消";t.cancel();v.setEnabled(false);
-            }),8);
+            if(done>0)put(row,trend(job.rates),8);
+            if(!t.cancelled&&!job.sealed)controls(row,"暂停",v->{job.stop(false);refresh();},v->job.stop(true));
+        }
+        for(SavedTask task:SavedTask.waiting(this)){
+            String stats=task.total>0?" · "+size(task.done)+" / "+size(task.total):"";
+            LinearLayout row=card(task.name,task.state+stats);
+            String label=task.needsSelection()?"选择文件":task.state.contains("失败")?"重试":"继续";
+            controls(row,label,v->{
+                if(task.needsSelection())chooseFiles(task);
+                else {v.setEnabled(false);resumeTask(task);}
+            },v->DownloadService.discard(this,task));
         }
         JSONArray history=DownloadService.history(this);
         for(int i=0;i<history.length();i++){

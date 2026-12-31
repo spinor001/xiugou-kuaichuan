@@ -25,7 +25,7 @@ uv pip install --python "$py/bin/python3.12" --target "$dest" \
 rm -rf "$dest/bin" "$dest"/imageio_ffmpeg/binaries/ffmpeg-linux-*
 install -m755 "$py/bin/python3.12" "$app/bin/"
 tar -C "$py/lib" --exclude=site-packages --exclude=__pycache__ --exclude=ensurepip -cf - python3.12 | tar -C "$app/lib" -xf -
-install -m644 app.py index.html x_download.py bt_bootstrap.py "$app/"
+install -m644 app.py index.html x_download.py bt_bootstrap.py bt_catalog.py http_transfer.py "$app/"
 install -Dm755 packaging/$name "$root/usr/bin/$name"
 install -Dm644 packaging/$name.desktop "$root/usr/share/applications/$name.desktop"
 install -Dm644 packaging/$name.service "$root/usr/lib/systemd/user/$name.service"

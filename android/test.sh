@@ -9,7 +9,8 @@ echo '3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  .deps/js
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp=".deps/lt/libtorrent4j-2.1.0-39.jar:.deps/json.jar:.deps/jcodec.jar:$ANDROID_JAR"
-javac --release 8 -cp "$cp" -d "$work" android/src/{XMedia,Transfer,SoftwareGif,GifCopy,Swarm}.java android/tests/*.java
+javac --release 8 -cp "$cp" -d "$work" android/src/*.java android/tests/*.java
 java -cp "$work:$cp" io.github.spinor001.xiugou.XMediaTest "$@"
 java -cp "$work:$cp" io.github.spinor001.xiugou.GifCopyTest
 java -cp "$work:$cp" io.github.spinor001.xiugou.SwarmTest
+java -cp "$work:$cp" io.github.spinor001.xiugou.TransferTest

@@ -22,9 +22,11 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from bt_bootstrap import ROUTERS, TRACKERS
+from bt_catalog import inspect_torrent, magnet_file, MAX_TORRENT
 from x_download import POST, direct
 
 METADATA_SECONDS = 180
+CONCURRENCY = (1, 4, 8, 16, 32, 64, 128)
 DATA = Path(os.getenv("DOG_DATA", ROOT / ".data")).resolve()
 DEST = Path(os.getenv("DOG_DOWNLOADS", Path.home() / "Downloads" / "修狗快传")).resolve()
 TOKEN = secrets.token_hex(24)
@@ -55,6 +57,13 @@ def trackerless(url):
     params = parse_qs(parsed.query, keep_blank_values=True)
     return (parsed.scheme == "magnet" and not parsed.fragment and "xt" in params
             and set(params) <= {"xt", "dn", "xl"})
+
+
+def new_job(url, name, kind, count):
+    if type(count) is not int or count not in CONCURRENCY:
+        raise ValueError("并发上限请选 1、4、8、16、32、64 或 128")
+    return dict(id=secrets.token_hex(6), url=url, name=name, kind=kind,
+                state="queued", count=count, size=0, done=0, speed=0, peers=0, error="")
 
 
 def make_job(url, mode, count):
@@ -98,11 +107,25 @@ def make_job(url, mode, count):
                 kind = "Metalink"
     else:
         raise ValueError("不支持的链接，请检查协议和地址")
-    return dict(id=secrets.token_hex(6), url=url, name=name or p.hostname, kind=kind,
-                state="queued", count=count, size=0, done=0, speed=0, peers=0, error="")
+    return new_job(url, name or p.hostname, kind, count)
+
+
+def torrent_path(j, folder):
+    if j["url"].lower().startswith("magnet:"):
+        return magnet_file(folder, j["url"])
+    return DATA / (j["id"] + ".torrent")
+
+
+def catalog_path(j):
+    return DATA / (j["id"] + ".files.json")
 
 
 def command(j, folder):
+    if j["kind"] in ("HTTP", "HTTPS") and not j.get("legacy"):
+        return [sys.executable, str(ROOT / "http_transfer.py"), "--connections", str(j["count"]),
+                "--state-dir", str(folder / ".xg-parts"), "--", j["url"]]
+    # The packaged aria2 accepts at most 16 connections to one HTTP/FTP server.
+    classic = str(min(16, j["count"]))
     if j["kind"] == "视频":
         if not shutil.which("ffmpeg"):
             import imageio_ffmpeg
@@ -113,13 +136,13 @@ def command(j, folder):
             ff = shutil.which("ffmpeg")
         return [sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-playlist",
                 "--ffmpeg-location", str(ff), "--newline", "--no-colors", "--progress",
-                "--abort-on-unavailable-fragments", "-N", str(j["count"]),
+                "--abort-on-unavailable-fragments", "-N", classic,
                 "--progress-template", "download:DOG %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.speed)s",
                 "-o", "%(title).140B [%(id)s].%(ext)s", "--", j["url"]]
     args = [str(ARIA2C), "--no-conf", "--continue=true", "--auto-file-renaming=false",
             "--file-allocation=none", "--max-tries=5", "--retry-wait=2",
             "--connect-timeout=10", "--timeout=30", "--lowest-speed-limit=0",
-            "--min-split-size=1M", "-x", str(j["count"]), "-s", str(j["count"]),
+            "--min-split-size=1M", "-x", classic, "-s", classic,
             "--enable-color=false", "--human-readable=false", "--truncate-console-readout=false",
             "--seed-time=0", "--auto-save-interval=2", "--summary-interval=1",
             "--follow-torrent=" + str(j["kind"] == "BT").lower(),
@@ -127,19 +150,37 @@ def command(j, folder):
             "--dht-file-path=" + str(DATA / ("dht-%d.dat" % j.get("slot", 0)))]
     if Path("/etc/ssl/certs/ca-certificates.crt").exists():
         args.append("--ca-certificate=/etc/ssl/certs/ca-certificates.crt")
-    if urlsplit(j["url"]).scheme == "magnet":
-        args.extend(["--enable-dht=true", "--dht-message-timeout=4",
+    if j["kind"] == "BT":
+        if j.get("catalog") and not j.get("magnet"):
+            return [sys.executable, str(ROOT / "bt_catalog.py"), j["url"], str(torrent_path(j, folder))]
+        args.extend(["--check-integrity=true", "--bt-hash-check-seed=false", "--bt-max-peers=128",
                      "--bt-tracker-connect-timeout=8", "--bt-tracker-timeout=15"])
+        if j.get("selected"):
+            args.append("--select-file=" + ",".join(map(str, j["selected"])))
+        if not j["url"].lower().startswith("magnet:"):
+            return args + ["-T", str(torrent_path(j, folder))]
+        args.extend(["--enable-dht=true", "--dht-message-timeout=4",
+                     "--bt-save-metadata=true", "--bt-load-saved-metadata=true"])
+        if j.get("catalog"):
+            args.append("--bt-metadata-only=true")
         if j.get("extra") and trackerless(j["url"]):
             args.append("--bt-tracker=" + ",".join(TRACKERS))
         return [sys.executable, str(ROOT / "bt_bootstrap.py"), ",".join(ROUTERS),
                 *args, "--", j["url"]]
     if j["kind"] == "X":
-        return [sys.executable, str(ROOT / "x_download.py"), j["url"], *(["--gif"] if j.get("gif") else []), *args]
+        return [sys.executable, str(ROOT / "x_download.py"), j["url"], *(["--gif"] if j.get("gif") else []),
+                "--connections", str(j["count"]), *args]
     return args + ["--", j["url"]]
 
 
 def progress(j, line):
+    if line.startswith("DOGHTTP "):
+        data = json.loads(line[8:])
+        for key in ("done", "size", "speed", "peers", "retries", "limit", "phase", "error", "name"):
+            if key in data and (key != "name" or data[key]):
+                j[key] = data[key]
+        j["max_peers"] = max(j.get("max_peers", 0), j["peers"])
+        return
     if line.startswith("DOG_DHT "):
         j["dht"] = line.strip().split()[-1]
     if j.get("metadata") and "Download complete: [MEMORY][METADATA]" in line:
@@ -206,23 +247,43 @@ def monitor(j, proc, folder):
     if timer:
         timer.cancel()
     rc = proc.wait()
+    # Never block the API lock while validating a potentially large torrent.
+    items = None
+    if rc == 0 and j.get("catalog") and not expired:
+        try:
+            items = inspect_torrent(torrent_path(j, folder))
+            index = catalog_path(j)
+            tmp = index.with_suffix(".tmp")
+            tmp.write_text(json.dumps(items, ensure_ascii=False))
+            tmp.replace(index)
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            rc, error = 1, str(exc)
     with lock:
         now = time.monotonic()
         j.update(elapsed=now-j["started"], seconds=now-j["transfer"])
         running.pop(j["id"])
         j.update(converting=False, speed=0, peers=0)
-        if j["state"] == "stopping" and (rc != 0 or j.get("metadata")):
+        if j["state"] == "stopping" and (rc != 0 or j.get("metadata") or j.get("catalog")):
             j.update(state="paused")
+        elif items:
+            j.update(state="selecting" if j.get("choose") else "queued", metadata=False, catalog=False,
+                     catalog_ready=True, size=sum(f["size"] for f in items), done=0, files=len(items))
         elif expired or (rc == 0 and j.get("metadata")):
             j.update(state="failed", error=metadata_hint(j))
         elif rc == 0:
-            files = [f for f in folder.rglob("*") if f.is_file() and f.name != ".dht"]
+            cached = torrent_path(j, folder) if j.get("magnet") else None
+            files = [f for f in folder.rglob("*") if f.is_file() and f.name != ".dht" and f != cached
+                     and f.relative_to(folder).parts[0] != ".xg-parts"
+                     and not (j["kind"] == "BT" and f.suffix == ".aria2")]
             size = sum(f.stat().st_size for f in files if f.exists())
+            if j.get("selected"):
+                # Unselected files may contain bytes from overlapping BT pieces.
+                size = j["selected_size"]
             j.update(state="finished", done=size, size=size)
             if len(files) == 1:
                 j["name"] = files[0].name
         else:
-            j.update(state="failed", error=error or f"下载引擎退出，错误码 {rc}")
+            j.update(state="failed", error=j.get("error") or error or f"下载引擎退出，错误码 {rc}")
         schedule()
 
 
@@ -238,19 +299,29 @@ def schedule():
             # Each concurrent aria2 process owns a different reusable routing table.
             used = {jobs[key]["slot"] for key in running}
             j["slot"] = next(n for n in range(3) if n not in used)
-            if urlsplit(j["url"]).scheme == "magnet":
-                j.update(magnet=True, metadata=True, dht="checking", saw_peer=False)
+            if j["kind"] in ("HTTP", "HTTPS") and any(folder.glob("*.aria2")):
+                # Keep pre-1.3 aria2 control files usable.
+                j["legacy"] = True
+            if j["kind"] == "BT":
+                magnet = urlsplit(j["url"]).scheme == "magnet"
+                cached = torrent_path(j, folder).is_file()
+                catalog = not j.get("catalog_ready") and (not magnet or j.get("choose", False))
+                j.update(magnet=magnet, metadata=magnet and not cached, dht="checking", saw_peer=False,
+                         catalog=catalog, cached=cached)
+                if not catalog and j["size"] and max(0, j["size"] - j["done"]) > shutil.disk_usage(folder).free:
+                    raise ValueError("剩余磁盘空间不足，请释放空间后重试")
             j["started"] = j["transfer"] = time.monotonic()
             # Keep aria2's metadata completion marker stable across system languages.
             env = dict(os.environ, LC_ALL="C.UTF-8") if j.get("magnet") else None
             proc = subprocess.Popen(command(j, folder), cwd=folder, env=env, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, errors="replace",
                                     start_new_session=True)
-        except (OSError, RuntimeError, ImportError) as exc:
+        except (OSError, RuntimeError, ImportError, ValueError) as exc:
             j.update(state="failed", error=str(exc))
             continue
         running[j["id"]] = proc
-        j.update(state="active", warning="", converting=False, peak=0, resumed=bool(j.get("elapsed") or j["done"]))
+        j.update(state="active", warning="", converting=False, peak=0, max_peers=0, retries=0, phase="",
+                 resumed=bool(j.get("elapsed") or j["done"]))
         threading.Thread(target=monitor, args=(j, proc, folder), daemon=True).start()
     save()
 
@@ -268,6 +339,22 @@ def pause(j):
 
 def action(body):
     op = body["op"]
+    if op in ("files", "select"):
+        j = jobs[body["id"]]
+        if j["state"] != "selecting":
+            raise ValueError("任务不在选择文件阶段，请刷新")
+        files = json.loads(catalog_path(j).read_text())
+        if op == "files":
+            return {"files": files, "free": shutil.disk_usage(DEST).free}
+        selected = body.get("indices")
+        if (not isinstance(selected, list) or not selected or len(selected) > len(files)
+                or any(type(i) is not int or not 1 <= i <= len(files) for i in selected)):
+            raise ValueError("请至少选择一个有效文件")
+        selected = sorted(set(selected))
+        size = sum(files[i-1]["size"] for i in selected)
+        j.update(selected=selected, selected_size=size, size=size, state="queued", error="")
+        schedule()
+        return {}
     if op == "list":
         items = []
         for j in jobs.values():
@@ -278,10 +365,19 @@ def action(body):
                     item["hint"] = metadata_hint(j)
             items.append(item)
         return dict(jobs=items, path=str(DEST))
-    if op == "add":
+    if op == "torrent":
+        data = base64.b64decode(body["content"], validate=True)
+        if not 0 < len(data) <= MAX_TORRENT:
+            raise ValueError("请选择不超过 8 MiB 的种子")
+        j = new_job("local:torrent", "本地 BT 种子", "BT", body["count"])
+        j["choose"] = body.get("choose", True) is True
+        torrent_path(j, DEST / j["id"]).write_bytes(data)
+        jobs[j["id"]] = j
+        batch = [j]
+    elif op == "add":
         urls = list(dict.fromkeys(x.strip() for x in body["urls"].splitlines() if x.strip()))
-        if not 1 <= len(urls) <= 100 or body["count"] not in (1, 4, 8, 16):
-            raise ValueError("一次可添加 1 至 100 条链接，请检查连接数")
+        if not 1 <= len(urls) <= 100:
+            raise ValueError("一次可添加 1 至 100 条链接")
         batch = [make_job(url, body["mode"], body["count"]) for url in urls]
         if body.get("extra") is True:
             if len(batch) != 1 or not trackerless(batch[0]["url"]):
@@ -290,6 +386,8 @@ def action(body):
         for j in batch:
             if j["kind"] == "X":
                 j["gif"] = body.get("gif", True) is True
+            if j["kind"] == "BT":
+                j["choose"] = body.get("choose") is True
             jobs[j["id"]] = j
     elif op == "open":
         folder = DEST / jobs[body["id"]]["id"] if body.get("id") else DEST
@@ -304,9 +402,12 @@ def action(body):
             elif op == "resume" and j["state"] in ("paused", "failed"):
                 j.update(state="queued", error="")
             elif op == "remove" and body.get("id") and j["id"] not in running:
+                if j["kind"] == "BT":
+                    catalog_path(j).unlink(missing_ok=True)
+                    (DATA / (j["id"] + ".torrent")).unlink(missing_ok=True)
                 del jobs[j["id"]]
     schedule()
-    return {"ids": [j["id"] for j in batch]} if op == "add" else {}
+    return {"ids": [j["id"] for j in batch]} if op in ("add", "torrent") else {}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -331,7 +432,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         try:
             n = int(self.headers["Content-Length"])
-            if not 0 < n <= 2_000_000:
+            if not 0 < n <= 12 * 1024 * 1024:
                 raise ValueError("请求过大")
             body = json.loads(self.rfile.read(n))
             with lock:

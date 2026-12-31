@@ -15,6 +15,12 @@ nav{margin:36px 0 12px}article{margin:10px 0}b{overflow-wrap:anywhere}strong{col
 .track{margin:16px 0 10px;background:#edf1f6;height:6px;border-radius:6px;overflow:hidden}.track div{height:100%;background:#3669f5;transition:width .4s}.finished div{background:#12a37d}
 .error{color:#bd3939;overflow-wrap:anywhere;font-size:13px}footer{margin-top:28px;overflow-wrap:anywhere}.empty{text-align:center;padding:50px 10px;color:#718099}
 #notice{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#21304b;color:white;padding:12px 20px;border-radius:12px;max-width:90%}
+dialog{width:min(650px,94vw);border:none;padding:24px;color:inherit;border-radius:18px}
+dialog::backdrop{background:#18243b70}#files{max-height:49vh;overflow:auto;margin:15px 0}
+#files label{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;border-bottom:1px solid #edf1f6;padding:9px;overflow-wrap:anywhere}
+#files label:has(:checked){background:#f4f7ff}input{accent-color:#285bea}
+.trend{color:#2558dc;display:block;width:120px;height:30px}.opt{margin-top:14px}
+.primary:disabled{background:#96a6c8;cursor:default}
 @media(max-width:600px){main{margin:20px auto}section,article{padding:15px}.primary{width:100%}.group{gap:7px}select,button{padding:8px}h1{font-size:21px}}
 </style>
 <main>
@@ -29,14 +35,26 @@ nav{margin:36px 0 12px}article{margin:10px 0}b{overflow-wrap:anywhere}strong{col
 <div class="row"><div class="group">
 <select id="mode" aria-label="资源类型"><option value="auto">自动识别</option><option value="file">文件直链</option><option value="video">视频网页</option></select>
 <label><input type="checkbox" id="gif" checked> X 动图另存 GIF（≤30 秒），保留 MP4</label>
-<select id="count" aria-label="并发上限"><option value="16">16 路并发</option><option value="8">8 路并发</option><option value="4">4 路并发</option><option value="1">单连接</option></select>
+<select id="count" aria-label="直链智能并发上限"><option value="128">智能 · 最多 128 路</option><option value="64">最多 64 路</option><option value="32">最多 32 路</option><option value="16">最多 16 路</option><option value="8">最多 8 路</option><option value="4">最多 4 路</option><option value="1">单连接</option></select>
 </div><button class="primary" data-op="add">↓　开始下载</button></div>
+<div class="group opt">
+<button id="pick">选择本地种子</button><input id="torrent" hidden type="file" accept=".torrent,application/x-bittorrent">
+<label><input type="checkbox" id="choose"> BT 下载前先选文件</label>
+<small>直链会按网速调节并发，BT 速度取决于在线节点。</small>
+</div>
 </section>
 <nav><div class="group"><h2>下载任务</h2><span id="total" class="tag">0</span></div><div class="group"><button data-op="resume">全部继续</button><button data-op="pause">全部暂停</button></div></nav>
 <div id="tasks"></div>
 <footer><span id="path"></span><button data-op="open">打开下载目录</button></footer>
 <p class="muted">同时下载最多 3 个任务。移除记录会保留文件。BT 下载期间会向其他节点上传数据。</p>
-</main><div id="notice" hidden role="alert"></div>
+</main>
+<dialog id="chooser" aria-labelledby="chooseTitle">
+<div class="row"><h2 id="chooseTitle">选择 BT 文件</h2><button id="close">稍后选择</button></div>
+<div class="row opt"><label><input type="checkbox" id="all" checked> 全选</label><small id="free"></small></div>
+<div id="files"></div><div class="row"><small id="chosen"></small><button class="primary" id="select">下载所选文件</button></div>
+<p class="error" id="fileError"></p>
+</dialog>
+<div id="notice" hidden role="alert"></div>
 <script>
 const $=id=>document.getElementById(id)
 function checkLink(){
@@ -49,7 +67,22 @@ checkLink()
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 const units=['B','KiB','MiB','GiB','TiB']
 function bytes(n){let i=0;while(n>=1024&&i<4){n/=1024;i++}return n.toFixed(i?2:0)+' '+units[i]}
-const labels={queued:'排队中',active:'下载中',stopping:'正在暂停',paused:'已暂停',failed:'失败',finished:'已完成'}
+const labels={queued:'排队中',active:'下载中',stopping:'正在暂停',paused:'已暂停',failed:'失败',finished:'已完成',selecting:'等待选择文件'}
+const samples=new Map()
+function trend(j){
+ if(j.state!=='active'||j.metadata){samples.delete(j.id);return ''}
+ const values=samples.get(j.id)||[]
+ values.push(j.speed);if(values.length>60)values.shift()
+ samples.set(j.id,values)
+ const top=Math.max(1,...values)
+ const points=values.map((n,i)=>(i*2)+','+(28-26*n/top).toFixed(1)).join(' ')
+ return '<svg class="trend" viewBox="0 0 120 30" role="img" aria-label="最近一分钟速度"><polyline fill="none" stroke="currentColor" stroke-width="2" points="'+points+'"/></svg>'
+}
+function remaining(j){
+ if(j.speed<=0||j.size<=j.done)return ''
+ const sec=Math.ceil((j.size-j.done)/j.speed)
+ return ' · 约剩 '+(sec<60?sec+' 秒':sec<3600?Math.ceil(sec/60)+' 分钟':(sec/3600).toFixed(1)+' 小时')
+}
 function card(j){
  const pct=j.state==='finished'?100:j.size?Math.min(99.9,100*j.done/j.size):0
  const action=(op,label)=>'<button data-id="'+j.id+'" data-op="'+op+'">'+label+'</button>'
@@ -57,18 +90,29 @@ function card(j){
  if(['queued','active'].includes(j.state))buttons=action('pause','暂停')
  if(['failed','paused'].includes(j.state))buttons=action('resume',j.state==='failed'?'重试':'继续')
  if(j.state==='finished')buttons=action('open','打开目录')
- if(['finished','paused','failed'].includes(j.state))buttons+=action('remove','移除记录')
+ if(j.state==='selecting')buttons=action('files','选择文件')
+ if(['finished','paused','failed','selecting'].includes(j.state))buttons+=action('remove','移除记录')
  let detail=labels[j.state]
  if(j.state==='active'&&j.converting)detail='正在另存 GIF'
  else if(j.state==='active'&&j.metadata){
    const dht={ok:'DHT 入口有响应',timeout:'DHT 入口未响应',checking:'探测 DHT 入口'}
    detail='正在获取元数据 · '+j.waiting+' 秒 · '+dht[j.dht]+(j.extra?' · 已补充 Tracker':'')+' · '+j.peers+' 连接'
- }else if(j.state==='active')detail+='　'+bytes(j.speed)+'/s'+(j.peers?' · '+j.peers+' 连接':'')
+ }else if(j.state==='active'&&j.catalog)detail='正在读取种子'
+ else if(j.state==='active'){
+   detail=esc(j.phase||detail)+'　'+bytes(j.speed)+'/s'
+   if(j.limit)detail+=' · '+j.peers+' 路并发 / 动态上限 '+j.limit
+   else if(j.peers)detail+=' · '+j.peers+' 连接'
+   if(j.cached&&j.kind==='BT')detail+=' · 已读取种子'
+   detail+=remaining(j)
+ }
+ if(j.state==='selecting')detail+=' · 共 '+j.files+' 个文件'
+ if(j.retries)detail+=' · 已重试 '+j.retries+' 次'
+ if(j.state==='finished'&&j.max_peers)detail+=' · 峰值 '+j.max_peers+' 路'
  if(j.state==='finished'&&j.elapsed)detail+=' · 本次用时 '+j.elapsed.toFixed(2)+' 秒'
  if(j.state==='finished'&&j.seconds&&!j.resumed&&j.kind==='X'&&!j.gif)detail+=' · 传输均速 '+(j.size/j.seconds/1e6).toFixed(2)+' MB/s'
  if(j.warning)detail+=' · '+esc(j.warning)
  if(j.resolution)detail+=' · '+esc(j.resolution)
- return '<article><div class="row"><div class="group"><span class="tag">'+esc(j.kind)+'</span><b>'+esc(j.name)+'</b></div><div class="group">'+buttons+'</div></div><div class="track '+j.state+'"><div style="width:'+pct+'%"></div></div><div class="row"><small>'+detail+'</small><small>'+bytes(j.done)+(j.size?' / '+bytes(j.size)+'　'+pct.toFixed(1)+'%':'')+'</small></div><p class="error">'+esc(j.error||j.hint||'')+'</p></article>'
+ return '<article><div class="row"><div class="group"><span class="tag">'+esc(j.kind)+'</span><b>'+esc(j.name)+'</b></div><div class="group">'+trend(j)+buttons+'</div></div><div class="track '+j.state+'"><div style="width:'+pct+'%"></div></div><div class="row"><small>'+detail+'</small><small>'+bytes(j.done)+(j.size?' / '+bytes(j.size)+'　'+pct.toFixed(1)+'%':'')+'</small></div><p class="error">'+esc(j.error||j.hint||'')+'</p></article>'
 }
 let timer
 function notify(msg){$('notice').textContent=msg;$('notice').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('notice').hidden=true,4500)}
@@ -89,12 +133,57 @@ async function refresh(){
  if($('tasks').innerHTML!==html)$('tasks').innerHTML=html
  }catch(e){notify(e.message)}
 }
+$('pick').onclick=()=>$('torrent').click()
+$('torrent').onchange=async()=>{
+ const file=$('torrent').files[0]
+ if(!file)return
+ $('torrent').value=''
+ try{
+  if(file.size>8*1024*1024||!file.size)throw Error('请选择不超过 8 MiB 的有效种子')
+  const bytes=new Uint8Array(await file.arrayBuffer())
+  let raw=''
+  for(let i=0;i<bytes.length;i+=32768)raw+=String.fromCharCode(...bytes.subarray(i,i+32768))
+  await api({op:'torrent',content:btoa(raw),count:+$('count').value,choose:$('choose').checked})
+  await refresh()
+ }catch(e){notify(e.message)}
+}
+let currentId,options,space
+function updateSelection(){
+ const selected=options.filter(x=>x.checked)
+ const size=selected.reduce((total,x)=>total+Number(x.dataset.size),0)
+ $('chosen').textContent='已选 '+selected.length+' / '+options.length+' 个文件 · '+bytes(size)
+ $('all').checked=selected.length===options.length
+ $('all').indeterminate=selected.length>0&&!$('all').checked
+ $('select').disabled=!selected.length||size>space
+ $('fileError').textContent=size>space?'下载目录空间不足，请减少文件或释放空间后再打开。':''
+}
+async function showFiles(id){
+ const {files,free}=await api({op:'files',id})
+ currentId=id;space=free
+ $('free').textContent='磁盘可用 '+bytes(free)
+ $('files').innerHTML=files.map(f=>'<label><input checked type="checkbox" value="'+f.index+'" data-size="'+f.size+'"><span>'+esc(f.name)+'</span><small>'+bytes(f.size)+'</small></label>').join('')
+ options=Array.from($('files').querySelectorAll('input'))
+ updateSelection()
+ $('chooser').showModal()
+}
+$('files').onchange=updateSelection
+$('all').onchange=()=>{for(const x of options)x.checked=$('all').checked;updateSelection()}
+$('close').onclick=()=>$('chooser').close()
+$('select').onclick=async()=>{
+ $('select').disabled=true
+ try{
+  await api({op:'select',id:currentId,indices:options.filter(x=>x.checked).map(x=>+x.value)})
+  $('chooser').close()
+  await refresh()
+ }catch(e){$('fileError').textContent=e.message;$('select').disabled=false}
+}
 document.addEventListener('click',async e=>{
  const {op,id}=e.target.dataset
  if(!op)return
  e.target.disabled=true
  try{
- await api({op,id,...(op==='add'?{urls:$('links').value,count:+$('count').value,mode:$('mode').value,gif:$('gif').checked,extra:!$('privacy').hidden&&$('extra').checked}:{})})
+ if(op==='files'){await showFiles(id);return}
+ await api({op,id,...(op==='add'?{urls:$('links').value,count:+$('count').value,mode:$('mode').value,gif:$('gif').checked,choose:$('choose').checked,extra:!$('privacy').hidden&&$('extra').checked}:{})})
  if(op==='add'){$('links').value='';checkLink()}
  await refresh()
  }catch(err){notify(err.message)}finally{e.target.disabled=false}

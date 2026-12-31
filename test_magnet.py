@@ -54,9 +54,9 @@ class Magnet(unittest.TestCase):
             with self.assertRaises(ValueError):
                 app.action(dict(op='add', urls=self.uri+suffix, mode='auto', count=8, extra=True))
 
-    def run_job(self, endpoint, extra=False):
+    def run_job(self, endpoint, extra=False, choose=False):
         with app.lock, patch.object(app,'ROUTERS',(endpoint,)):
-            app.action(dict(op='add', urls=self.uri, mode='auto', count=8, extra=extra))
+            app.action(dict(op='add', urls=self.uri, mode='auto', count=8, extra=extra, choose=choose))
             job = next(iter(app.jobs.values()))
         deadline = time.monotonic()+60
         while job['state'] in ('active','stopping') and time.monotonic()<deadline:
@@ -93,6 +93,12 @@ class Magnet(unittest.TestCase):
         return socket.inet_aton('127.0.0.1') + struct.pack('!H',port)
 
     def test_optional_tracker_without_dht(self):
+        self.tracker_download(False)
+
+    def test_cache_metadata_and_select(self):
+        self.tracker_download(True)
+
+    def tracker_download(self, choose):
         peer = self.start_seed()
         requests = []
 
@@ -113,7 +119,17 @@ class Magnet(unittest.TestCase):
             try:
                 local = 'http://127.0.0.1:%d/announce' % server.server_port
                 with patch.object(app,'TRACKERS',(local,)):
-                    job = self.run_job('127.0.0.1:%d'%silent.getsockname()[1], extra=True)
+                    endpoint = '127.0.0.1:%d'%silent.getsockname()[1]
+                    job = self.run_job(endpoint, extra=True, choose=choose)
+                    if choose:
+                        self.assertEqual(job['state'], 'selecting', job)
+                        self.assertFalse((app.DEST/job['id']/'test.bin').exists())
+                        with app.lock, patch.object(app,'ROUTERS',(endpoint,)):
+                            app.action(dict(op='select',id=job['id'],indices=[1]))
+                        self.assertTrue(job['cached'])
+                        deadline = time.monotonic()+45
+                        while job['state'] == 'active' and time.monotonic() < deadline:
+                            time.sleep(.1)
             finally:
                 server.shutdown()
         self.assertTrue(any(b'info_hash=' + self.digest in path for path in requests))

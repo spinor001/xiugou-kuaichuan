@@ -11,7 +11,9 @@ test -x "$tmp/usr/bin/xiugou-kuaichuan"
 test -s "$app/index.html"
 test -s "$app/x_download.py"
 test -s "$app/bt_bootstrap.py"
-cp test_download.py test_x_media.py test_magnet.py "$tmp/"
+test -s "$app/bt_catalog.py"
+test -s "$app/http_transfer.py"
+cp test_download.py test_x_media.py test_magnet.py test_http_transfer.py test_v130.py "$tmp/"
 cd "$tmp"
 export PYTHONPATH="$app" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
-"$app/bin/python3.12" -m unittest -v test_download test_x_media test_magnet
+"$app/bin/python3.12" -m unittest -v test_download test_x_media test_magnet test_http_transfer test_v130

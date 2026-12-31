@@ -188,6 +188,10 @@ def gif_copy(path):
 
 
 def download(source, args, with_gif=False):
+    count = args[args.index("-x")+1]
+    limit = int(count)
+    if args[0] == "--connections":
+        limit, args = int(args[1]), args[2:]
     items = resolve(source)
     print("TRANSFER", flush=True)
     failed = []
@@ -195,7 +199,6 @@ def download(source, args, with_gif=False):
         width, height = [v if isinstance(v, int) and v > 0 else 0 for v in (item.width, item.height)]
         print("MEDIA", i, len(items), item.kind, width, height, flush=True)
         if item.hls:
-            count = args[args.index("-x")+1]
             ff = shutil.which("ffmpeg")
             if not ff:
                 from imageio_ffmpeg import get_ffmpeg_exe
@@ -205,9 +208,14 @@ def download(source, args, with_gif=False):
                    "--progress-template", "download:DOG %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.speed)s",
                    "--ffmpeg-location", ff, "-N", count, "--no-hls-use-mpegts", "--remux-video", "mp4",
                    "-o", item.name, "--", item.url]
-        else:
+        elif Path(item.name+".aria2").is_file():
             cmd = [*args, "-o", item.name, "--", item.url]
-        if subprocess.run(cmd).returncode:
+        else:
+            cmd = [sys.executable, str(Path(__file__).resolve().with_name("http_transfer.py")),
+                   "--connections", str(limit), "--state-dir", str(Path(".xg-parts")/item.name),
+                   "--output", item.name, "--", item.url]
+        # A retry of a multi-attachment post can reuse atomically published files.
+        if (not Path(item.name).is_file() or Path(item.name+".aria2").exists()) and subprocess.run(cmd).returncode:
             failed.append(item.name)
         elif with_gif and item.kind == "动图" and item.name.endswith(".mp4"):
             print("GIF_COPY", flush=True)

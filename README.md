@@ -2,7 +2,22 @@
 
 [Android 安装说明](#android-版) · [Linux 桌面版安装说明](#linux-桌面版) · [全部发布版本](https://github.com/spinor001/xiugou-kuaichuan/releases)
 
-## 纯磁力链接 · v1.2.1
+## v1.3.0 智能加速与断点续传
+
+[Android APK](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.3.0/xiugou-1.3.0.apk) · [Linux amd64 DEB](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.3.0/xiugou-kuaichuan-v1.3.0-amd64.deb) · [校验文件与发布说明](https://github.com/spinor001/xiugou-kuaichuan/releases/tag/v1.3.0)
+
+### HTTP(S) 直链与可分段的 X 媒体
+
+- 默认智能调速，每个文件可选上限 1、4、8、16、32、64 或 128 路。先探测 Range 支持，初始最多 8 路，按分块数、实际吞吐和错误动态增减。小文件用较少连接。限流时可手动降低上限。界面显示速度趋势、活动连接、重试次数及可估算的剩余时间。
+- 分块请求中断或遇到临时错误时，最多退避重试 5 次。支持暂停，重开应用后点「继续」。跨进程恢复会核对原地址、长度、强 ETag 或 Last-Modified，并按 CRC32 检查已写入的分块数据，损坏部分会重新请求。CRC32 用于本地断点检查，不验证发布者身份。
+- 不支持 Range 时回退单连接。服务器未提供可靠版本标记、地址或版本发生改变时，重新下载以避免混合版本。网络长期不可用时保留可用断点，联网后点重试。任务记录及临时文件可能包含原始地址，请勿分享。
+- BT 由节点交换和分片校验控制。桌面版 FTP、Metalink、旧版 aria2 断点与播放列表仍使用原引擎，单源连接或并行片段上限 16。128 是直链并发上限，不能保证提速倍数。
+
+### 选择 BT 文件
+
+桌面版勾选「BT 下载前先选文件」，然后添加磁链、在线种子或选择本地 .torrent。Android 在确认框勾选「多文件种子先选文件，再下载」。任务显示「选择文件」时勾选需要的项目。种子文件上限 8 MiB。暂停和重启可复用缓存的元数据，并由 BT 引擎校验已有分片。不同文件共享 BT 分片时，下载所选文件可能需要相邻文件的少量数据。
+
+## 纯磁力链接
 
 粘贴只有 `magnet:?xt=urn:btih:…` 的链接即可开始。桌面版会探测多个 DHT 入口并保留路由表，Android 版会在 DHT 首次连通时按需重新查找节点。获取元数据阶段会显示等待时间和连接情况，180 秒仍未拿到元数据会停止并提示原因。这个时间限制不适用于后续文件传输。
 
@@ -20,17 +35,19 @@
 
 ## Android 版
 
-[下载修狗快传 v1.2.1 APK](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.2.1/xiugou-1.2.1.apk) · [SHA-256 校验文件](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.2.1/xiugou-1.2.1.apk.sha256)
+[下载修狗快传 v1.3.0 APK](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.3.0/xiugou-1.3.0.apk) · [SHA-256 校验文件](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.3.0/xiugou-1.3.0.apk.sha256)
 
-支持 Android 10 及以上，包含 ARM、ARM64、x86 和 x86_64。v1.2.1 使用原包名 `io.github.spinor001.xiugou` 和原签名，可覆盖升级 v1.1.0，包含 v1.2.0 的媒体功能。已安装的「修狗快传·媒体」使用独立包名，可以共存，任务记录各自保留。安装后打开「修狗快传」。
+支持 Android 10 及以上，包含 ARM、ARM64、x86 和 x86_64。v1.3.0 使用原包名 `io.github.spinor001.xiugou` 和原签名，可覆盖升级 v1.1.0 和 v1.2.1，包含 v1.2.0 的媒体功能。已安装的「修狗快传·媒体」使用独立包名，可以共存，任务记录各自保留。安装后打开「修狗快传」。
 
 - 粘贴 HTTP(S) 直链、公开 X 帖子、磁力链接或在线 .torrent 地址，每行一个，也可以点击「选择 BT 种子」读取本地种子（上限 8 MiB）。
-- 直链和 X 媒体可选单连接或 4、8、16 路并行下载，默认 8 路。实际连接数按文件大小调整，每段至少 512 KiB。服务器不支持 Range 或分段响应不符合预期时，回退到单连接。
+- 直链采用 512 KiB 基础分块，大文件自动增大分块。下载前检查临时文件及保存成品所需的可用空间。
 - BT 通过 libtorrent4j 获取元数据、连接节点和校验文件。下载时会向节点公开 IP 并上传数据，完成后停止做种。速度取决于可用节点，与直连线程设置无关。请只下载有权保存的资源。
-- 最多同时处理两个任务，支持后台下载、查看进度、取消和打开文件。下载期间需给临时文件和成品预留空间，建议至少为文件大小的两倍。文件保存至 Download/修狗快传，多文件种子保留子目录。强制停止应用后需重新提交未完成的任务。
+- 最多同时处理两个任务，支持后台下载、查看进度、取消和打开文件。下载期间需给临时文件和成品预留空间，建议至少为文件大小的两倍。文件保存至 Download/修狗快传，多文件种子保留子目录。强制停止后重新打开应用，点击「继续」恢复。取消并删除会清理该任务的临时文件，已经保存的成品会保留。
 - X 帖子在确认后从 pbs.twimg.com 或 video.twimg.com 下载对应图片或 MP4。私密内容、地区限制和接口变化可能导致失败。请优先使用 HTTPS。HLS、DASH 和通用视频网页解析仍需桌面版。
 
 ### 验证记录
+
+v1.3.0 在 Android 14 x86_64 模拟器上测试了覆盖升级、96 MiB 直链暂停后强制停止应用并继续、256 MiB 自适应并发、磁链元数据缓存与多文件选择。已核对落盘文件 SHA-256。未在 ARM 真机验证。
 
 v1.2.1 在 Android 14 x86_64 模拟器上验证了覆盖安装、磁链确认框默认不补充 Tracker、元数据等待状态。经本地节点用带节点信息的磁链和在线种子各下载一个 8 MiB 随机文件，两个文件的 SHA-256 均与源文件相同。未在 ARM 真机验证。
 
@@ -50,12 +67,12 @@ v1.2.0 在 Android 14 x86_64 模拟器使用真实的 /photo/1 动图链接测�
 
 ### Ubuntu 安装（amd64）
 
-[下载 v1.2.1 DEB 安装包](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.2.1/xiugou-kuaichuan-v1.2.1-amd64.deb) · [下载 Linux SHA-256 校验文件](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.2.1/SHA256SUMS-linux)
+[下载 v1.3.0 DEB 安装包](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.3.0/xiugou-kuaichuan-v1.3.0-amd64.deb) · [下载 Linux SHA-256 校验文件](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.3.0/SHA256SUMS-linux)
 
 已在 Ubuntu 22.04 x86-64 桌面验证。包内附带独立的 Python 3.12、aria2 和 yt-dlp，APT 会按需安装 FFmpeg 等系统依赖。将两个文件保存到同一目录，在该目录打开终端，运行以下命令。校验通过后才会安装。
 
 ```bash
-sha256sum -c SHA256SUMS-linux && sudo apt install ./xiugou-kuaichuan-v1.2.1-amd64.deb
+sha256sum -c SHA256SUMS-linux && sudo apt install ./xiugou-kuaichuan-v1.3.0-amd64.deb
 ```
 
 安装后在应用菜单搜索「修狗快传」，或运行 `xiugou-kuaichuan`。启动器会启动当前用户的服务并打开 [本地界面](http://127.0.0.1:17668/)。如需登录后直接访问该地址，可开启自动启动。
@@ -77,7 +94,7 @@ sudo apt remove xiugou-kuaichuan
 
 ### 构建与自动发版
 
-从包含打包脚本和工作流的提交发布 GitHub Release（含预发布）时，[Linux DEB](https://github.com/spinor001/xiugou-kuaichuan/actions/workflows/linux-deb.yml) 会在 Ubuntu 22.04 上构建 amd64 包，解包运行下载测试，全部通过后向同一 Release 添加 `xiugou-kuaichuan-<标签>-amd64.deb` 和 `SHA256SUMS-linux`。已有同名附件不会被覆盖。标签请使用 `v1.2.1` 或 `v1.2.1-rc.1` 这样的版本号。仅推送标签或保存草稿不会触发上传。
+从包含打包脚本和工作流的提交发布 GitHub Release（含预发布）时，[Linux DEB](https://github.com/spinor001/xiugou-kuaichuan/actions/workflows/linux-deb.yml) 会在 Ubuntu 22.04 上构建 amd64 包，解包运行下载测试，全部通过后向同一 Release 添加 `xiugou-kuaichuan-<标签>-amd64.deb` 和 `SHA256SUMS-linux`。已有同名附件不会被覆盖。标签请使用 `v1.3.0` 或 `v1.3.0-rc.1` 这样的版本号。仅推送标签或保存草稿不会触发上传。
 
 - 试打包时，在 Actions → Linux DEB → Run workflow 选择分支。测试包保存在该次运行的 `linux-amd64` 附件中，保留 14 天，不修改 Release。
 - 如果其他工作流用内置 `GITHUB_TOKEN` 创建 Release，[GitHub 不会自动触发下游发布事件](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)。请在创建 Release 成功后调用可复用工作流，传入对应标签。例如，创建 Release 的任务名为 `release` 且当前运行由版本标签触发时，在同级 `jobs` 下增加以下任务。
@@ -96,8 +113,8 @@ linux:
 
 ```bash
 uv python install 3.12.16
-./packaging/build-deb.sh v1.2.1
-./packaging/test-deb.sh v1.2.1
+./packaging/build-deb.sh v1.3.0
+./packaging/test-deb.sh v1.3.0
 ```
 
 ### 从源码运行
@@ -106,17 +123,19 @@ uv python install 3.12.16
 
 ### 下载与保存
 
-每行粘贴一个地址。最多同时下载 3 个任务，每个任务可选 1、4、8 或 16 路。HTTP 分段和续传依赖服务器支持 Range。暂停会通知下载进程保存进度，重启后未完成的任务需要点击继续。
+每行粘贴一个地址。最多同时下载 3 个任务，直链并发上限按任务选择。HTTP 分段和续传依赖服务器支持 Range。暂停会通知下载进程保存进度，重启后未完成的任务需要点击继续。
 
-- 自动识别 HTTP(S)、FTP、磁力链接、在线 .torrent、.meta4、.metalink、.m3u8、.mpd 和 X 帖子。可解码包含受支持地址的常规 thunder:// 链接。BT 下载期间会上传，完成后停止做种。
+- 自动识别 HTTP(S)、FTP、磁力链接、本地与在线 .torrent、.meta4、.metalink、.m3u8、.mpd 和 X 帖子。可解码包含受支持地址的常规 thunder:// 链接。BT 下载期间会上传，完成后停止做种。
 - X 自动模式按附件顺序获取媒体，具体见上方公开 X 媒体说明。其他支持的视频网站也使用该模式。登录受限内容、DRM 和私有加速网络不在支持范围内。
 - 默认保存到 ~/Downloads/修狗快传/ 下的独立任务目录。移除记录保留文件。任务记录包含原始链接（源码版默认保存在 `.data/jobs.json`），含临时凭证的地址请谨慎处理。仅下载可信、获授权的资源。
 - 环境变量 DOG_PORT、DOG_DATA 和 DOG_DOWNLOADS 分别调整端口、状态目录和下载目录。服务仅监听本机。关闭浏览器不会停止后台下载。
 
 ## 验证
 
+本地受控测试在服务端统计同时活动的响应，并逐字节检查输出。Linux 用 256 MiB 样本，Android Java 引擎用 160 MiB 样本，均测到 128 路。另用 8 MiB 文件模拟末段 503，Android 旧版传输 15,728,641 字节，新版 8,388,609 字节，均含 1 字节探测。测试数据来自本机，未做公网或迅雷对照测试。
+
 运行 `.venv/bin/python -m unittest -v`。本地测试用 16 MiB 随机文件，每连接每 25 ms 发送 64 KiB，核对文件内容，另测暂停续传、无 Range 回退、链接分类和 HLS 合并解码。磁链测试由本机模拟 DHT 或 Tracker 提供节点地址，通过真实 aria2 做种和下载，逐字节校验文件，另测超时和补充 Tracker 的授权范围。
 
 服务运行时用 `.venv/bin/python benchmark.py 'https://x.com/OpenAI/status/2135014448427565210/video/1'` 新建一次实际下载。脚本会额外保存一份文件。
 
-本次样本为 2720 × 1530、60 fps、78.35 秒的 MP4，176,182,948 字节。任务开始到下载进程退出 60.075 秒，含解析 7.167 秒，传输阶段 52.908 秒。传输均速 3.33 MB/s，全程均速 2.93 MB/s，aria2 每秒采样的最高报告值 5.99 MB/s。速度按十进制换算。详见 [逐秒记录](speed.csv)，最后一个采样点在进程退出前，最终大小以落盘文件为准。已用 FFmpeg 完整解码 4,701 帧及 AAC 音轨。没有同条件迅雷对照数据。
+旧版 X 下载的历史样本为 2720 × 1530、60 fps、78.35 秒的 MP4，176,182,948 字节。任务开始到下载进程退出 60.075 秒，含解析 7.167 秒，传输阶段 52.908 秒。传输均速 3.33 MB/s，全程均速 2.93 MB/s，aria2 每秒采样的最高报告值 5.99 MB/s。速度按十进制换算。详见 [逐秒记录](speed.csv)，最后一个采样点在进程退出前，最终大小以落盘文件为准。已用 FFmpeg 完整解码 4,701 帧及 AAC 音轨。没有同条件迅雷对照数据。

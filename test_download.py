@@ -29,6 +29,7 @@ class Source(BaseHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {start}-{end}/{len(payload)}")
         else:
             self.send_response(200)
+        self.send_header("ETag", '"fixture-v1"')
         if self.path != "/plain":
             self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end-start+1))
