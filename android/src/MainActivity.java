@@ -112,13 +112,29 @@ public class MainActivity extends Activity {
         confirm(links,x,bt);
     }
     private void confirm(Set<String> links,boolean x,boolean bt){
-        if(!x&&!bt){start(links);return;}
+        if(!x&&!bt){start(links,false);return;}
         String notice=(x?"公开 X 帖子的作者和编号将发送给第三方 api.fxtwitter.com 获取媒体地址。整帖下载全部，带 /photo/N 或 /video/N 只下载第 N 项。\n":"")
             +(bt?"BT 下载期间会向其他节点公开网络地址并上传数据，完成后停止做种。请留意流量和可用空间。\n":"");
-        new AlertDialog.Builder(this).setTitle("确认下载").setMessage(notice+"请仅下载有权保存的内容。")
-            .setPositiveButton("同意并下载",(d,w)->start(links)).setNegativeButton("取消",null).show();
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("确认下载");
+        CheckBox extra=new CheckBox(this);
+        extra.setChecked(false);
+        if(links.stream().anyMatch(Swarm::canAddTrackers)){
+            extra.setText("仅本批次为无 Tracker 的公开磁链补充节点来源");
+            extra.setTextSize(15);
+            LinearLayout panel=column();
+            panel.setPadding(dp(20),dp(12),dp(20),dp(8));
+            put(panel,text(notice+"请仅下载有权保存的内容。",15,INK),0);
+            put(panel,extra,12);
+            put(panel,text("勾选后，以下公共 Tracker 将收到资源哈希和你的 IP。私有资源请勿勾选。\n"+
+                String.join("、",Swarm.TRACKER_HOSTS),14,GREY),5);
+            ScrollView scroll=new ScrollView(this);
+            scroll.addView(panel);
+            dialog.setView(scroll);
+        }else dialog.setMessage(notice+"请仅下载有权保存的内容。");
+        dialog.setPositiveButton("同意并下载",(d,w)->start(links,extra.isChecked()))
+            .setNegativeButton("取消",null).show();
     }
-    private void start(Set<String> links){
+    private void start(Set<String> links,boolean extraTrackers){
         int n=0;
         for(String url:links){
             Uri u=Uri.parse(url);
@@ -134,6 +150,7 @@ public class MainActivity extends Activity {
                 if(name.startsWith("."))name="download"+name;
             }
             Intent job=new Intent(this,DownloadService.class).putExtra("url",url).putExtra("name",name)
+                .putExtra("extraTrackers",extraTrackers&&Swarm.canAddTrackers(url))
                 .putExtra("count",new int[]{1,4,8,16}[threads.getSelectedItemPosition()]).putExtra("bt",bt).putExtra("gif",gif.isChecked());
             if(url.startsWith("content:"))job.setData(u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             try{startForegroundService(job);n++;}catch(RuntimeException e){message.setText("系统阻止后台下载，请重新打开应用");return;}

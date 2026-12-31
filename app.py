@@ -21,8 +21,10 @@ ROOT = Path(__file__).resolve().parent
 # installed code directory explicitly, never from a download directory.
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+from bt_bootstrap import ROUTERS, TRACKERS
 from x_download import POST, direct
 
+METADATA_SECONDS = 180
 DATA = Path(os.getenv("DOG_DATA", ROOT / ".data")).resolve()
 DEST = Path(os.getenv("DOG_DOWNLOADS", Path.home() / "Downloads" / "修狗快传")).resolve()
 TOKEN = secrets.token_hex(24)
@@ -48,6 +50,13 @@ def save():
     tmp.replace(DATA / "jobs.json")
 
 
+def trackerless(url):
+    parsed = urlsplit(url)
+    params = parse_qs(parsed.query, keep_blank_values=True)
+    return (parsed.scheme == "magnet" and not parsed.fragment and "xt" in params
+            and set(params) <= {"xt", "dn", "xl"})
+
+
 def make_job(url, mode, count):
     if len(url) > 16384 or any(ord(c) < 32 for c in url):
         raise ValueError("链接过长或含控制字符")
@@ -61,8 +70,13 @@ def make_job(url, mode, count):
     p = urlsplit(url)
     name = unquote(p.path.rstrip("/").split("/")[-1])
     if p.scheme == "magnet" and "xt" in parse_qs(p.query):
+        params = parse_qs(p.query)
+        hashes = [xt[9:] for xt in params["xt"] if re.fullmatch(
+            r"urn:btih:(?:[0-9a-f]{40}|[a-z2-7]{32})", xt, re.I)]
+        if not hashes:
+            raise ValueError("请检查磁力链接，桌面版需要 40 位十六进制或 32 位 Base32 的 BTIH")
         kind = "BT"
-        name = parse_qs(p.query).get("dn", ["磁力任务"])[0]
+        name = params.get("dn", ["磁力任务 · " + hashes[0][:10]])[0]
     elif p.scheme in ("http", "https", "ftp", "sftp") and p.hostname:
         kind = p.scheme.upper()
         if p.username is not None:
@@ -110,15 +124,27 @@ def command(j, folder):
             "--seed-time=0", "--auto-save-interval=2", "--summary-interval=1",
             "--follow-torrent=" + str(j["kind"] == "BT").lower(),
             "--follow-metalink=" + str(j["kind"] == "Metalink").lower(),
-            "--dht-file-path=" + str(folder / ".dht")]
+            "--dht-file-path=" + str(DATA / ("dht-%d.dat" % j.get("slot", 0)))]
     if Path("/etc/ssl/certs/ca-certificates.crt").exists():
         args.append("--ca-certificate=/etc/ssl/certs/ca-certificates.crt")
+    if urlsplit(j["url"]).scheme == "magnet":
+        args.extend(["--enable-dht=true", "--dht-message-timeout=4",
+                     "--bt-tracker-connect-timeout=8", "--bt-tracker-timeout=15"])
+        if j.get("extra") and trackerless(j["url"]):
+            args.append("--bt-tracker=" + ",".join(TRACKERS))
+        return [sys.executable, str(ROOT / "bt_bootstrap.py"), ",".join(ROUTERS),
+                *args, "--", j["url"]]
     if j["kind"] == "X":
         return [sys.executable, str(ROOT / "x_download.py"), j["url"], *(["--gif"] if j.get("gif") else []), *args]
     return args + ["--", j["url"]]
 
 
 def progress(j, line):
+    if line.startswith("DOG_DHT "):
+        j["dht"] = line.strip().split()[-1]
+    if j.get("metadata") and "Download complete: [MEMORY][METADATA]" in line:
+        j["metadata"] = False
+        j.update(done=0, size=0, speed=0, peers=0)
     if line.strip() == "TRANSFER" or line.startswith("TRANSFER "):
         j["transfer"] = time.monotonic()
         j["resolution"] = " × ".join(line.split()[1:])
@@ -141,23 +167,54 @@ def progress(j, line):
             j.update(done=done, size=total or estimate, speed=speed)
 
 
+def metadata_hint(j):
+    if j.get("saw_peer"):
+        return "已尝试连接节点，未收到完整元数据。请稍后重试或使用原始种子。"
+    if j.get("dht") == "timeout":
+        return "DHT 入口无响应，请检查 UDP 连通性或使用带 Tracker 的链接。"
+    return "尚未找到可提供元数据的节点。请稍后重试或使用原始种子。"
+
+
 def monitor(j, proc, folder):
     error = ""
+    expired = False
+
+    def expire_metadata():
+        nonlocal expired
+        with lock:
+            if j["state"] == "active" and j.get("metadata") and running.get(j["id"]) is proc and proc.poll() is None:
+                expired = True
+                proc.send_signal(signal.SIGINT)
+
+    # A stalled engine may stop writing progress lines entirely.
+    timer = None
+    if j.get("metadata"):
+        timer = threading.Timer(METADATA_SECONDS, expire_metadata)
+        timer.start()
     with proc.stdout:
         for line in proc.stdout:
-            if "errorCode=" in line or "ERROR:" in line or "Exception:" in line:
+            if not j.get("magnet") and ("errorCode=" in line or "ERROR:" in line or "Exception:" in line):
                 error = line.strip()[-300:]
             with lock:
                 progress(j, line)
                 j["peak"] = max(j["peak"], j["speed"])
+                if j.get("metadata"):
+                    j["saw_peer"] |= j["peers"] > 0
+                elif timer:
+                    timer.cancel()
+                    timer = None
+    if timer:
+        timer.cancel()
     rc = proc.wait()
     with lock:
         now = time.monotonic()
         j.update(elapsed=now-j["started"], seconds=now-j["transfer"])
         running.pop(j["id"])
         j.update(converting=False, speed=0, peers=0)
-        if j["state"] == "stopping" and rc != 0:
+        if j["state"] == "stopping" and (rc != 0 or j.get("metadata")):
             j.update(state="paused")
+        elif expired or (rc == 0 and j.get("metadata")):
+            j.update(state="failed", error=metadata_hint(j))
         elif rc == 0:
             files = [f for f in folder.rglob("*") if f.is_file() and f.name != ".dht"]
             size = sum(f.stat().st_size for f in files if f.exists())
@@ -178,8 +235,15 @@ def schedule():
         folder = DEST / j["id"]
         try:
             folder.mkdir(exist_ok=True)
+            # Each concurrent aria2 process owns a different reusable routing table.
+            used = {jobs[key]["slot"] for key in running}
+            j["slot"] = next(n for n in range(3) if n not in used)
+            if urlsplit(j["url"]).scheme == "magnet":
+                j.update(magnet=True, metadata=True, dht="checking", saw_peer=False)
             j["started"] = j["transfer"] = time.monotonic()
-            proc = subprocess.Popen(command(j, folder), cwd=folder, stdout=subprocess.PIPE,
+            # Keep aria2's metadata completion marker stable across system languages.
+            env = dict(os.environ, LC_ALL="C.UTF-8") if j.get("magnet") else None
+            proc = subprocess.Popen(command(j, folder), cwd=folder, env=env, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, errors="replace",
                                     start_new_session=True)
         except (OSError, RuntimeError, ImportError) as exc:
@@ -205,12 +269,24 @@ def pause(j):
 def action(body):
     op = body["op"]
     if op == "list":
-        return dict(jobs=[{k:v for k,v in j.items() if k != "url"} for j in jobs.values()], path=str(DEST))
+        items = []
+        for j in jobs.values():
+            item = {k:v for k,v in j.items() if k != "url"}
+            if j["state"] == "active" and j.get("metadata"):
+                item["waiting"] = int(time.monotonic() - j["started"])
+                if item["waiting"] >= 20:
+                    item["hint"] = metadata_hint(j)
+            items.append(item)
+        return dict(jobs=items, path=str(DEST))
     if op == "add":
         urls = list(dict.fromkeys(x.strip() for x in body["urls"].splitlines() if x.strip()))
         if not 1 <= len(urls) <= 100 or body["count"] not in (1, 4, 8, 16):
             raise ValueError("一次可添加 1 至 100 条链接，请检查连接数")
         batch = [make_job(url, body["mode"], body["count"]) for url in urls]
+        if body.get("extra") is True:
+            if len(batch) != 1 or not trackerless(batch[0]["url"]):
+                raise ValueError("补充 Tracker 仅适用于单条未指定节点来源的公开磁力链接")
+            batch[0]["extra"] = True
         for j in batch:
             if j["kind"] == "X":
                 j["gif"] = body.get("gif", True) is True

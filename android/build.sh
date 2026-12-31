@@ -7,10 +7,10 @@ work=$(mktemp -d)
 mkdir "$work/classes"
 trap 'rm -rf "$work"' EXIT
 manifest=android/AndroidManifest.xml
-apk="$out/xiugou-1.2.0.apk"
+apk="$out/xiugou-1.2.1.apk"
 keys="${XG_KEYS:-$HOME/.config/xiugou-signing}"
 if [[ "${1:-}" == --media ]]; then
-  apk="$out/xiugou-media-1.2.0.apk"
+  apk="$out/xiugou-media-1.2.1.apk"
   keys="${XG_MEDIA_KEYS:-$HOME/.config/xiugou-media-signing}"
   manifest="$work/AndroidManifest.xml"
   sed 's/package="io.github.spinor001.xiugou"/package="io.github.spinor001.xiugou.media"/;s/android:label="修狗快传"/android:label="修狗快传·媒体"/' android/AndroidManifest.xml >"$manifest"

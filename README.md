@@ -2,6 +2,14 @@
 
 [Android 安装说明](#android-版) · [Linux 桌面版安装说明](#linux-桌面版) · [全部发布版本](https://github.com/spinor001/xiugou-kuaichuan/releases)
 
+## 纯磁力链接 · v1.2.1
+
+粘贴只有 `magnet:?xt=urn:btih:…` 的链接即可开始。桌面版会探测多个 DHT 入口并保留路由表，Android 版会在 DHT 首次连通时按需重新查找节点。获取元数据阶段会显示等待时间和连接情况，180 秒仍未拿到元数据会停止并提示原因。这个时间限制不适用于后续文件传输。
+
+- DHT 入口无响应时，检查当前网络是否允许 UDP，或换用发布者提供的带 Tracker 磁链或原始种子。DHT 有响应也需要其他在线节点提供元数据和文件。
+- 公开资源可自选补充 HTTPS Tracker，默认关闭。桌面版一次粘贴一条，Android 在确认下载时勾选，适用于本批次中符合条件的磁链。已有 Tracker、指定节点或含其他来源参数的链接，以及种子文件均不会补充。
+- 勾选会向 tracker.nekomi.cn、t1.hloli.org 和 tracker.aburaya.live 发送资源哈希和 IP 地址。私有资源请勿勾选。桌面版重试同一任务会沿用该任务的选择。BT 下载期间也会向其他节点公开 IP 并上传数据。
+
 ## 公开 X 媒体 · v1.2.0
 
 在自动模式粘贴 X 或 Twitter 帖子地址。整帖会按顺序下载全部媒体，带 `/photo/N` 或 `/video/N` 的链接只下载第 N 项。序号从 1 开始，混合帖子按附件实际顺序计数。链接中的 photo 不一定是静态图片。解析会将作者和帖子编号发送至第三方 FxTwitter，私密内容、已删除的帖子、地区限制或缺少可用媒体源时可能失败。公开 CDN 直链不需要第三方解析。
@@ -12,9 +20,9 @@
 
 ## Android 版
 
-[下载修狗快传·媒体 v1.2.0 APK](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.2.0/xiugou-media-1.2.0.apk) · [SHA-256 校验文件](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.2.0/xiugou-media-1.2.0.apk.sha256)
+[下载修狗快传 v1.2.1 APK](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.2.1/xiugou-1.2.1.apk) · [SHA-256 校验文件](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.2.1/xiugou-1.2.1.apk.sha256)
 
-支持 Android 10 及以上，包含 ARM、ARM64、x86 和 x86_64。v1.2.0 使用独立包名 `io.github.spinor001.xiugou.media`，可与 v1.1.0 共存，任务记录独立。无需卸载旧版，安装后请打开「修狗快传·媒体」。
+支持 Android 10 及以上，包含 ARM、ARM64、x86 和 x86_64。v1.2.1 使用原包名 `io.github.spinor001.xiugou` 和原签名，可覆盖升级 v1.1.0，包含 v1.2.0 的媒体功能。已安装的「修狗快传·媒体」使用独立包名，可以共存，任务记录各自保留。安装后打开「修狗快传」。
 
 - 粘贴 HTTP(S) 直链、公开 X 帖子、磁力链接或在线 .torrent 地址，每行一个，也可以点击「选择 BT 种子」读取本地种子（上限 8 MiB）。
 - 直链和 X 媒体可选单连接或 4、8、16 路并行下载，默认 8 路。实际连接数按文件大小调整，每段至少 512 KiB。服务器不支持 Range 或分段响应不符合预期时，回退到单连接。
@@ -23,6 +31,8 @@
 - X 帖子在确认后从 pbs.twimg.com 或 video.twimg.com 下载对应图片或 MP4。私密内容、地区限制和接口变化可能导致失败。请优先使用 HTTPS。HLS、DASH 和通用视频网页解析仍需桌面版。
 
 ### 验证记录
+
+v1.2.1 在 Android 14 x86_64 模拟器上验证了覆盖安装、磁链确认框默认不补充 Tracker、元数据等待状态。经本地节点用带节点信息的磁链和在线种子各下载一个 8 MiB 随机文件，两个文件的 SHA-256 均与源文件相同。未在 ARM 真机验证。
 
 v1.2.0 在 Android 14 x86_64 模拟器使用真实的 /photo/1 动图链接测试。原始 MP4 校验一致，系统无法读取片长时通过 JCodec 解码生成 5 秒、60 帧的循环 GIF。混排索引、静态格式、变体选择与无效链接通过离线测试，未在 ARM 真机验证。构建后运行 `android/test.sh`，需 ANDROID_JAR 和 JDK。
 
@@ -40,12 +50,12 @@ v1.2.0 在 Android 14 x86_64 模拟器使用真实的 /photo/1 动图链接测�
 
 ### Ubuntu 安装（amd64）
 
-[下载 v1.2.0 DEB 安装包](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.2.0/xiugou-kuaichuan-v1.2.0-amd64.deb) · [下载 Linux SHA-256 校验文件](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.2.0/SHA256SUMS-linux)
+[下载 v1.2.1 DEB 安装包](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.2.1/xiugou-kuaichuan-v1.2.1-amd64.deb) · [下载 Linux SHA-256 校验文件](https://github.com/spinor001/xiugou-kuaichuan/releases/download/v1.2.1/SHA256SUMS-linux)
 
 已在 Ubuntu 22.04 x86-64 桌面验证。包内附带独立的 Python 3.12、aria2 和 yt-dlp，APT 会按需安装 FFmpeg 等系统依赖。将两个文件保存到同一目录，在该目录打开终端，运行以下命令。校验通过后才会安装。
 
 ```bash
-sha256sum -c SHA256SUMS-linux && sudo apt install ./xiugou-kuaichuan-v1.2.0-amd64.deb
+sha256sum -c SHA256SUMS-linux && sudo apt install ./xiugou-kuaichuan-v1.2.1-amd64.deb
 ```
 
 安装后在应用菜单搜索「修狗快传」，或运行 `xiugou-kuaichuan`。启动器会启动当前用户的服务并打开 [本地界面](http://127.0.0.1:17668/)。如需登录后直接访问该地址，可开启自动启动。
@@ -67,7 +77,7 @@ sudo apt remove xiugou-kuaichuan
 
 ### 构建与自动发版
 
-从包含打包脚本和工作流的提交发布 GitHub Release（含预发布）时，[Linux DEB](https://github.com/spinor001/xiugou-kuaichuan/actions/workflows/linux-deb.yml) 会在 Ubuntu 22.04 上构建 amd64 包，解包运行下载测试，全部通过后向同一 Release 添加 `xiugou-kuaichuan-<标签>-amd64.deb` 和 `SHA256SUMS-linux`。已有同名附件不会被覆盖。标签请使用 `v1.2.0` 或 `v1.2.0-rc.1` 这样的版本号。仅推送标签或保存草稿不会触发上传。
+从包含打包脚本和工作流的提交发布 GitHub Release（含预发布）时，[Linux DEB](https://github.com/spinor001/xiugou-kuaichuan/actions/workflows/linux-deb.yml) 会在 Ubuntu 22.04 上构建 amd64 包，解包运行下载测试，全部通过后向同一 Release 添加 `xiugou-kuaichuan-<标签>-amd64.deb` 和 `SHA256SUMS-linux`。已有同名附件不会被覆盖。标签请使用 `v1.2.1` 或 `v1.2.1-rc.1` 这样的版本号。仅推送标签或保存草稿不会触发上传。
 
 - 试打包时，在 Actions → Linux DEB → Run workflow 选择分支。测试包保存在该次运行的 `linux-amd64` 附件中，保留 14 天，不修改 Release。
 - 如果其他工作流用内置 `GITHUB_TOKEN` 创建 Release，[GitHub 不会自动触发下游发布事件](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)。请在创建 Release 成功后调用可复用工作流，传入对应标签。例如，创建 Release 的任务名为 `release` 且当前运行由版本标签触发时，在同级 `jobs` 下增加以下任务。
@@ -86,8 +96,8 @@ linux:
 
 ```bash
 uv python install 3.12.16
-./packaging/build-deb.sh v1.2.0
-./packaging/test-deb.sh v1.2.0
+./packaging/build-deb.sh v1.2.1
+./packaging/test-deb.sh v1.2.1
 ```
 
 ### 从源码运行
@@ -105,7 +115,7 @@ uv python install 3.12.16
 
 ## 验证
 
-运行 `.venv/bin/python -m unittest -v`。本地测试用 16 MiB 随机文件，每连接每 25 ms 发送 64 KiB，核对文件内容，另测暂停续传、无 Range 回退、链接分类和 HLS 合并解码。
+运行 `.venv/bin/python -m unittest -v`。本地测试用 16 MiB 随机文件，每连接每 25 ms 发送 64 KiB，核对文件内容，另测暂停续传、无 Range 回退、链接分类和 HLS 合并解码。磁链测试由本机模拟 DHT 或 Tracker 提供节点地址，通过真实 aria2 做种和下载，逐字节校验文件，另测超时和补充 Tracker 的授权范围。
 
 服务运行时用 `.venv/bin/python benchmark.py 'https://x.com/OpenAI/status/2135014448427565210/video/1'` 新建一次实际下载。脚本会额外保存一份文件。
 

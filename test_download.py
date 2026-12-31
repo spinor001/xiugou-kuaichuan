@@ -116,7 +116,7 @@ class TestDownload(unittest.TestCase):
         subprocess.run([ff, "-v", "error", "-xerror", "-i", str(output), "-f", "null", "-"], check=True)
 
     def test_formats(self):
-        for url, kind in [("magnet:?xt=urn:btih:abc","BT"), ("https://example.org/a.mpD","视频"),
+        for url, kind in [("magnet:?xt=urn:btih:"+"a"*40,"BT"), ("https://example.org/a.mpD","视频"),
                           ("ftp://example.org/a","FTP"), ("https://example.org/a.torrent","BT")]:
             self.assertEqual(app.make_job(url, "auto", 8)["kind"], kind)
         with self.assertRaises(ValueError):

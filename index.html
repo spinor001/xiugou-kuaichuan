@@ -23,6 +23,9 @@ nav{margin:36px 0 12px}article{margin:10px 0}b{overflow-wrap:anywhere}strong{col
 <div class="row"><h2>新建下载</h2><small>HTTP(S) · FTP · 磁力 · BT · HLS · DASH · X</small></div>
 <textarea id="links" aria-label="下载链接" placeholder="粘贴文件直链或 X 帖子链接，每行一个。其他视频站点请选择「视频网页」"></textarea>
 <p class="muted" style="margin-bottom:14px">公开 X 帖子默认下载全部媒体，带 /photo/N 或 /video/N 只下载第 N 项。解析时会把作者和帖子编号发送给第三方 FxTwitter。</p>
+<p id="privacy" hidden style="margin-bottom:16px" class="muted">
+<label><input type="checkbox" id="extra" autocomplete="off"> 仅为本条公开磁链补充 HTTPS Tracker</label><br>
+勾选后，tracker.nekomi.cn、t1.hloli.org、tracker.aburaya.live 可获得你的 IP 和资源哈希。私有资源请勿勾选。</p>
 <div class="row"><div class="group">
 <select id="mode" aria-label="资源类型"><option value="auto">自动识别</option><option value="file">文件直链</option><option value="video">视频网页</option></select>
 <label><input type="checkbox" id="gif" checked> X 动图另存 GIF（≤30 秒），保留 MP4</label>
@@ -36,6 +39,13 @@ nav{margin:36px 0 12px}article{margin:10px 0}b{overflow-wrap:anywhere}strong{col
 </main><div id="notice" hidden role="alert"></div>
 <script>
 const $=id=>document.getElementById(id)
+function checkLink(){
+ const link=$('links').value.trim()
+ $('extra').checked=false
+ $('privacy').hidden=!/^magnet:\?/i.test(link)||/[\n#]/.test(link)||link.slice(8).split('&').some(v=>!/^(xt|xl|dn)=/.test(v))
+}
+$('links').addEventListener('input',checkLink)
+checkLink()
 const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 const units=['B','KiB','MiB','GiB','TiB']
 function bytes(n){let i=0;while(n>=1024&&i<4){n/=1024;i++}return n.toFixed(i?2:0)+' '+units[i]}
@@ -50,12 +60,15 @@ function card(j){
  if(['finished','paused','failed'].includes(j.state))buttons+=action('remove','移除记录')
  let detail=labels[j.state]
  if(j.state==='active'&&j.converting)detail='正在另存 GIF'
- else if(j.state==='active')detail+='　'+bytes(j.speed)+'/s'+(j.peers?' · '+j.peers+' 连接':'')
+ else if(j.state==='active'&&j.metadata){
+   const dht={ok:'DHT 入口有响应',timeout:'DHT 入口未响应',checking:'探测 DHT 入口'}
+   detail='正在获取元数据 · '+j.waiting+' 秒 · '+dht[j.dht]+(j.extra?' · 已补充 Tracker':'')+' · '+j.peers+' 连接'
+ }else if(j.state==='active')detail+='　'+bytes(j.speed)+'/s'+(j.peers?' · '+j.peers+' 连接':'')
  if(j.state==='finished'&&j.elapsed)detail+=' · 本次用时 '+j.elapsed.toFixed(2)+' 秒'
  if(j.state==='finished'&&j.seconds&&!j.resumed&&j.kind==='X'&&!j.gif)detail+=' · 传输均速 '+(j.size/j.seconds/1e6).toFixed(2)+' MB/s'
  if(j.warning)detail+=' · '+esc(j.warning)
  if(j.resolution)detail+=' · '+esc(j.resolution)
- return '<article><div class="row"><div class="group"><span class="tag">'+esc(j.kind)+'</span><b>'+esc(j.name)+'</b></div><div class="group">'+buttons+'</div></div><div class="track '+j.state+'"><div style="width:'+pct+'%"></div></div><div class="row"><small>'+detail+'</small><small>'+bytes(j.done)+(j.size?' / '+bytes(j.size)+'　'+pct.toFixed(1)+'%':'')+'</small></div><p class="error">'+esc(j.error)+'</p></article>'
+ return '<article><div class="row"><div class="group"><span class="tag">'+esc(j.kind)+'</span><b>'+esc(j.name)+'</b></div><div class="group">'+buttons+'</div></div><div class="track '+j.state+'"><div style="width:'+pct+'%"></div></div><div class="row"><small>'+detail+'</small><small>'+bytes(j.done)+(j.size?' / '+bytes(j.size)+'　'+pct.toFixed(1)+'%':'')+'</small></div><p class="error">'+esc(j.error||j.hint||'')+'</p></article>'
 }
 let timer
 function notify(msg){$('notice').textContent=msg;$('notice').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('notice').hidden=true,4500)}
@@ -81,8 +94,8 @@ document.addEventListener('click',async e=>{
  if(!op)return
  e.target.disabled=true
  try{
- await api({op,id,...(op==='add'?{urls:$('links').value,count:+$('count').value,mode:$('mode').value,gif:$('gif').checked}:{})})
- if(op==='add')$('links').value=''
+ await api({op,id,...(op==='add'?{urls:$('links').value,count:+$('count').value,mode:$('mode').value,gif:$('gif').checked,extra:!$('privacy').hidden&&$('extra').checked}:{})})
+ if(op==='add'){$('links').value='';checkLink()}
  await refresh()
  }catch(err){notify(err.message)}finally{e.target.disabled=false}
 })

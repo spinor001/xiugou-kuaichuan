@@ -169,7 +169,7 @@ public class DownloadService extends Service {
             if(bt){
                 j.tx.phase="读取种子";
                 byte[] bytes=source.startsWith("magnet:")?null:metadata(source,j.tx);
-                files=Swarm.download(j.tx,dir,source,bytes);
+                files=Swarm.download(j.tx,dir,source,bytes,i.getBooleanExtra("extraTrackers",false));
                 j.name=files.size()==1?files.get(0).getName():"BT · "+files.size()+" 个文件";
             }else{
                 Matcher m=MainActivity.POST.matcher(source);
