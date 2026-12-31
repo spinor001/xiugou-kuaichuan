@@ -1,0 +1,107 @@
+name: Publish v1.4.0
+on:
+  push:
+    branches: [android-v1.4.0]
+    paths: [.github/workflows/publish-1.4.0.yml]
+permissions:
+  contents: read
+env:
+  TAG: v1.4.0
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 20f337e6cc9cad88b71a6d70d4a361b4a4040f8c
+          persist-credentials: false
+      - name: Prepare build environment
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y desktop-file-utils ffmpeg mpv python3-venv
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/pip" install uv==0.14.0
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Build and test the extracted package
+        run: |
+          uv python install 3.12.16
+          packaging/build-deb.sh "$TAG"
+          packaging/test-deb.sh "$TAG"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-amd64
+          path: dist/linux/
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Assemble the signed APK and verify its SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir android
+          cd android
+          apk=xiugou-1.4.0.apk
+          for sha in 107e73bd6aceec93c7721704becca44be7c282dc e5f0ab93c4c08d0aa333b72233132104045fa279 e50e17df7f629c0ccdb1b5ce198796daac5d188b 97da8ee7ff0aeac6ad3cd57fd51b294d3bf07cc0 2fd155715276712addf494b3523ea5ca83be8275 1554d9414d4d380ba8b0d32facf9416f2b2be5ab 9c27146f3ab363d8745bc846c513cd8c80d9dfcd ab305ce65064073087cd7fb0509d26811e43b103; do
+            gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/git/blobs/$sha" > "$RUNNER_TEMP/part"
+            test "$(git hash-object "$RUNNER_TEMP/part")" = "$sha"
+            cat "$RUNNER_TEMP/part" >> "$apk"
+          done
+          echo "60c90299fd8b90c962a13c77bcb46cd85e5076c6f93f112686d8b1bcd0db1898  $apk" > "$apk.sha256"
+          sha256sum -c "$apk.sha256"
+          unzip -tq "$apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android
+          path: android/
+          if-no-files-found: error
+          retention-days: 3
+
+  release:
+    needs: [build, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: linux-amd64
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: android
+          path: release
+      - name: Verify both artifacts and publish one release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        working-directory: release
+        run: |
+          set -euo pipefail
+          apk=xiugou-1.4.0.apk
+          deb=xiugou-kuaichuan-v1.4.0-amd64.deb
+          echo "60c90299fd8b90c962a13c77bcb46cd85e5076c6f93f112686d8b1bcd0db1898  $apk" | sha256sum -c
+          sha256sum "$apk" | cmp - "$apk.sha256"
+          sha256sum "$deb" | cmp - SHA256SUMS-linux
+          test "$(dpkg-deb -f "$deb" Version)" = 1.4.0-1
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          ### Linux 与 Android
+
+          - BT 边下边播，支持多文件选集。拖动进度条后优先下载对应分块，完成后可继续播放。速度取决于可用节点与网络。
+          - 可直接播放本地文件和已完成任务，支持倍速、双字幕、音轨、声音延迟和画面调节。保留直链最高 128 路智能加速、断点校验与分块重试。
+          - Linux 由下载器管理本机 mpv 窗口和网页控制面板，保留本机 mpv 脚本与快捷键。DEB 通过 APT 安装 mpv 和 Zenity，不附带私人配置和模型。
+          - Android 内置 LibVLC，支持独立的第二字幕、均衡器和画面预设。新增未加密 M3U8、静态单时间段 DASH 点播下载与 MP4 合并。暂不支持直播和 DRM。
+
+          ### 安装与验证
+
+          - Android 10 及以上使用 xiugou-1.4.0.apk。沿用原签名，支持覆盖升级 v1.3.0。含 ARM、ARM64、x86 和 x86_64 库，已在 Android 14 x86_64 模拟器验证，未测 ARM 真机。
+          - Ubuntu amd64 下载 xiugou-kuaichuan-v1.4.0-amd64.deb 和 SHA256SUMS-linux。运行 sha256sum -c SHA256SUMS-linux 校验后，用 sudo apt install ./xiugou-kuaichuan-v1.4.0-amd64.deb 安装。
+          - Linux 使用本机私有测试节点检查下载中拖动和下载完成后的续播。Android 的 9 个点播样本逐个核对解码后的音视频哈希。
+          NOTES
+          gh release create "$TAG" "$apk" "$apk.sha256" "$deb" SHA256SUMS-linux --target 20f337e6cc9cad88b71a6d70d4a361b4a4040f8c --latest --title '修狗快传 v1.4.0 · 音视频播放、BT 边下边播与点播合并' --notes-file "$RUNNER_TEMP/notes.md"
