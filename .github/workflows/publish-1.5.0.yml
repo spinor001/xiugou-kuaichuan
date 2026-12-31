@@ -1,0 +1,118 @@
+name: Publish v1.5.0
+on:
+  push:
+    branches: [android-v1.5.0]
+    paths: [.github/workflows/publish-1.5.0.yml]
+permissions:
+  contents: read
+env:
+  TAG: v1.5.0
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 61aed78bd539e9500f4ae899f1fcd31fbb19bcf1
+          persist-credentials: false
+      - name: Prepare build environment
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y desktop-file-utils ffmpeg mpv python3-venv
+          /usr/bin/python3 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/pip" install uv==0.14.0
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Build and test the extracted package
+        run: |
+          uv python install 3.12.16
+          packaging/build-deb.sh "$TAG"
+          packaging/test-deb.sh "$TAG"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-amd64
+          path: dist/linux/
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Assemble the signed APK and verify its SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir android
+          cd android
+          apk=xiugou-1.5.0.apk
+          for sha in 2132589bc9ae9725ae68cae68814f8515e4653fc 1f060d9074c2abc0319138419c2704516230c870 74a964a14cba9019478f4b788eee2becce988ff0 b6517a6e96ee9045a26da81a6588a8fef4ee94b3 176cf72403d86e812bd944177406ec5474008ab8 f19f97cb00315c484be0a3edd8baa298cd1ecfca db11ec43741734673c70dd84d54618ce26d587cf 611d69c190eaf43580ccf5f20b54ee80c1357f84; do
+            for attempt in 1 2 3; do
+              if gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/git/blobs/$sha" > "$RUNNER_TEMP/part" && test "$(git hash-object "$RUNNER_TEMP/part")" = "$sha"; then
+                break
+              fi
+              test "$attempt" -lt 3 || exit 1
+              sleep $(( 2 * attempt ))
+            done
+            cat "$RUNNER_TEMP/part" >> "$apk"
+          done
+          echo "8d602ce364bbf2af818964efd0e787c283cb5a5b9369a1c5fa2d517e2c716d67  $apk" > "$apk.sha256"
+          sha256sum -c "$apk.sha256"
+          unzip -tq "$apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android
+          path: android/
+          if-no-files-found: error
+          retention-days: 3
+
+  release:
+    needs: [build, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: linux-amd64
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: android
+          path: release
+      - name: Verify both artifacts and publish one release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        working-directory: release
+        run: |
+          set -euo pipefail
+          apk=xiugou-1.5.0.apk
+          deb=xiugou-kuaichuan-v1.5.0-amd64.deb
+          echo "8d602ce364bbf2af818964efd0e787c283cb5a5b9369a1c5fa2d517e2c716d67  $apk" | sha256sum -c
+          sha256sum "$apk" | cmp - "$apk.sha256"
+          sha256sum "$deb" | cmp - SHA256SUMS-linux
+          test "$(dpkg-deb -f "$deb" Version)" = 1.5.0-1
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          ### APK 后缀修复
+
+          Android 下载到的安装包即使被服务器命名为 `.bin` 或没有后缀，修狗快传也会在保存前检查安装包格式，识别成功后补上 `.apk`。普通 ZIP、XAPK 和 APKS 保留各自的格式。应用不会自动安装文件。
+
+          已经下载的旧文件无需重下。在「文件管理」找到文件，点「更多」→「检查 APK 后缀」，核对包名和文件名后点「确认改名」。也可以从「最近任务」直接检查。同名文件会自动编号。请自行核对来源和发布者给出的校验值。
+
+          ### 两端更新
+
+          - 文件管理支持搜索、分类、排序、查重、重命名、选择保存目录和 SHA-256 校验。查重不会自动删除文件。
+          - 可按任务限速、换链续传和预填校验值。换链后只有确认资源相同且已有数据有效才复用断点。Linux 直链支持断网退避重试，Android 支持仅 Wi-Fi、流量上限和通知控制。
+          - 播放器记忆进度，支持上下集、自动连播、倍速和音轨字幕设置。桌面使用本机 mpv 及已安装的脚本，Android 内置 LibVLC。
+          - BT 支持优先选集、分块进度和拖动位置优先下载。Android 可调 1–16 MiB 预取窗口。实际速度和可播放位置受节点供给及网络影响。
+
+          ### 安装与验证
+
+          - **Android 10 及以上** 下载 `xiugou-1.5.0.apk`。沿用原签名，已从 v1.4.0 覆盖升级，含 ARM、ARM64、x86 和 x86_64 库。手机上的 Android 版可在「文件管理」核对 SHA-256。
+          - **Ubuntu amd64** 下载 `xiugou-kuaichuan-v1.5.0-amd64.deb` 和 `SHA256SUMS-linux`。在下载目录运行 `sha256sum -c SHA256SUMS-linux && sudo apt install ./xiugou-kuaichuan-v1.5.0-amd64.deb`。
+          - 本地 Linux 源码及解包测试各通过 76 项。Android 14 x86_64 模拟器验证了旧文件修复、16 个下载样本、断网恢复、换链续传和 9 个 HLS/DASH 音视频样本。两端在私有 BT 测试中验证了选集、拖动和续播。未测 ARM 真机及蜂窝网络。
+          NOTES
+          gh release create "$TAG" "$apk" "$apk.sha256" "$deb" SHA256SUMS-linux --target 61aed78bd539e9500f4ae899f1fcd31fbb19bcf1 --latest --title '修狗快传 v1.5.0 · 文件管理、断点恢复、BT 连播与 APK 后缀修复' --notes-file "$RUNNER_TEMP/notes.md"
