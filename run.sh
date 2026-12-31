@@ -14,4 +14,14 @@ if [ ! -f .venv/.ready ] || ! cmp -s requirements.txt .venv/.ready; then
   .venv/bin/python -m pip install -r requirements.txt
   cp requirements.txt .venv/.ready
 fi
+# Some system Pythons are newer than available libtorrent wheels. Keep
+# classic BT usable, or use a separate interpreter for the streaming worker.
+if [ -z "${XG_BT_PYTHON:-}" ] && [ ! -x .deps/bt-python/bin/python ] &&
+   ! cmp -s requirements-bt.txt .venv/.bt-ready; then
+  if .venv/bin/python -m pip install --only-binary=:all: -r requirements-bt.txt; then
+    cp requirements-bt.txt .venv/.bt-ready
+  else
+    echo "未安装 libtorrent，仍可用普通 BT。可用 XG_BT_PYTHON 指定独立环境。" >&2
+  fi
+fi
 exec .venv/bin/python app.py "$@"

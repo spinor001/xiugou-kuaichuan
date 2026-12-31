@@ -118,6 +118,11 @@ final class Swarm {
 
     static List<File> download(Transfer job,File dir,String source,File metadata,boolean extraTrackers,
                                boolean choose,BitSet selected)throws Exception{
+        return download(job,dir,source,metadata,extraTrackers,choose,selected,null);
+    }
+
+    static List<File> download(Transfer job,File dir,String source,File metadata,boolean extraTrackers,
+                               boolean choose,BitSet selected,String taskId)throws Exception{
         job.phase="BT 初始化";
         boolean magnet=source.startsWith("magnet:");
         AddTorrentParams params;
@@ -162,7 +167,7 @@ final class Swarm {
         // No fast-resume flags: libtorrent checks existing pieces against metadata before reuse.
         params.setFlags(params.getFlags().and_(TorrentFlags.NO_VERIFY_FILES.inv()));
         SettingsPack settings=new SettingsPack().connectionsLimit(128).listenInterfaces("0.0.0.0:0,[::]:0");
-        settings.setEnableDht(true);
+        settings.setEnableDht(info==null||!info.isPrivate());
         settings.setMaxMetadataSize(8*1024*1024);
         if(addPublic){
             settings.setBoolean(settings_pack.bool_types.announce_to_all_tiers.swigValue(),true);
@@ -172,6 +177,7 @@ final class Swarm {
         settings.setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(),false);
         settings.setBoolean(settings_pack.bool_types.ssrf_mitigation.swigValue(),true);
         SessionManager session=new SessionManager();
+        BtStream stream=null;
         try{
             job.check();
             session.start(new SessionParams(settings));
@@ -215,6 +221,7 @@ final class Swarm {
                     job.done.set(done);job.total=status.totalWanted();
                     if(files!=null&&!checking&&(status.isSeeding()||status.isFinished())){
                         h.pause();
+                        if(stream!=null)stream.quiesce();
                         List<File> results=new ArrayList<>();
                         for(Choice c:files)results.add(new File(dir,c.path));
                         session.stop();
@@ -223,11 +230,21 @@ final class Swarm {
                             if(!f.getCanonicalPath().startsWith(dir.getCanonicalPath()+File.separator)
                                     ||!f.isFile()||f.length()!=files.get(k).size)throw new IOException("BT 文件校验异常");
                         }
+                        job.check();
+                        if(stream!=null){
+                            stream.completed();
+                            stream=null; // existing players own pinned descriptors until they close
+                        }
                         return results;
                     }
+                    if(taskId!=null&&stream==null&&files!=null&&!checking&&status.hasMetadata())
+                        stream=BtStream.attach(taskId,h,info,dir,files);
                 }
                 Thread.sleep(500);
             }
-        }finally{session.stop();}
+        }finally{
+            if(stream!=null)stream.abort();
+            session.stop();
+        }
     }
 }

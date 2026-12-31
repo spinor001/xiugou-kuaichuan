@@ -27,7 +27,7 @@ jobs:
       - name: Prepare build environment
         run: |
           sudo apt-get update
-          sudo apt-get install -y desktop-file-utils ffmpeg python3-venv
+          sudo apt-get install -y desktop-file-utils ffmpeg mpv python3-venv
           /usr/bin/python3 -m venv "$RUNNER_TEMP/tools"
           "$RUNNER_TEMP/tools/bin/pip" install uv==0.14.0
           echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"

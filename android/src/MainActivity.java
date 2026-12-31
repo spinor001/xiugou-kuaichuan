@@ -54,7 +54,7 @@ public class MainActivity extends Activity {
         title.setGravity(Gravity.CENTER_VERTICAL);
         title.setCompoundDrawablesWithIntrinsicBounds(getApplicationInfo().icon,0,0,0);
         put(root,title,4);
-        put(root,text("X 图片 / 动图 / 视频、直链、磁力、BT",15,GREY),18);
+        put(root,text("直链 · X 媒体 · 磁力 / BT · M3U8 / DASH 点播",15,GREY),18);
         input=new EditText(this);input.setId(101);input.setHint("每行一个链接，整帖下载全部媒体");input.setTextColor(INK);
         input.setTextSize(16);input.setMinLines(3);input.setMaxLines(7);input.setGravity(Gravity.TOP);
         input.setPadding(dp(14),dp(14),dp(14),dp(14));input.setBackground(bg(0xffffffff));put(root,input,10);
@@ -78,7 +78,14 @@ public class MainActivity extends Activity {
         put(root,gif,6);
         add=button("开始下载",true,v->submit());put(root,add,12);
         message=text("保存到 Download / 修狗快传",14,GREY);put(root,message,10);
-        put(root,button("打开系统下载列表",false,v->open(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))),14);
+        LinearLayout library=new LinearLayout(this);
+        library.addView(button("播放本地文件",false,v->{
+            Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
+            try{startActivityForResult(pick,11);}catch(ActivityNotFoundException e){message.setText("未找到文件选择器");}
+        }),new LinearLayout.LayoutParams(0,dp(48),1));
+        library.addView(button("系统下载列表",false,v->open(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))),
+            new LinearLayout.LayoutParams(0,dp(48),1));
+        put(root,library,14);
         put(root,text("最近任务",20,INK),24);
         list=column();put(root,list,4);setContentView(scroll);
     }
@@ -89,9 +96,24 @@ public class MainActivity extends Activity {
     }
     protected void onActivityResult(int request,int result,Intent intent){
         super.onActivityResult(request,result,intent);
-        if(request==10&&result==RESULT_OK&&intent!=null&&intent.getData()!=null&&"content".equals(intent.getData().getScheme())){
-            confirm(Collections.singleton(intent.getData().toString()),false,true);
-        }
+        if(result!=RESULT_OK||intent==null||intent.getData()==null||!"content".equals(intent.getData().getScheme()))return;
+        if(request==10)confirm(Collections.singleton(intent.getData().toString()),false,true);
+        if(request==11)play(intent.getData(),"本地媒体");
+    }
+    private void play(Uri uri,String name){
+        open(new Intent(this,PlayerActivity.class).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .putExtra("name",name));
+    }
+    private void stream(String id,BtStream.Entry file){
+        open(new Intent(this,PlayerActivity.class).putExtra("task",id)
+            .putExtra("index",file.index).putExtra("name",new File(file.name).getName()));
+    }
+    private void chooseMedia(String id,List<BtStream.Entry> files){
+        if(files.size()==1){stream(id,files.get(0));return;}
+        String[] labels=new String[files.size()];
+        for(int i=0;i<files.size();i++)labels[i]=files.get(i).name+"  ·  "+size(files.get(i).size);
+        new AlertDialog.Builder(this).setTitle("选择要播放的文件").setItems(labels,(d,i)->stream(id,files.get(i)))
+            .setNegativeButton("取消",null).show();
     }
     private void submit(){
         LinkedHashSet<String> links=new LinkedHashSet<>();
@@ -106,8 +128,8 @@ public class MainActivity extends Activity {
             }
             if(POST.matcher(s).matches())x=true;
             else if(u.getPath().toLowerCase(Locale.ROOT).endsWith(".torrent"))bt=true;
-            else if(u.getHost().matches("(?i)(.*\\.)?(x|twitter)\\.com")||u.getPath().matches("(?i).*\\.(mpd|m3u8)")){
-                message.setText("请使用公开 X 帖子或文件直链，流媒体 请使用桌面版");return;
+            else if(u.getHost().matches("(?i)(.*\\.)?(x|twitter)\\.com")){
+                message.setText("请检查公开 X 帖子地址和媒体序号");return;
             }
             links.add(s);
         }
@@ -157,6 +179,7 @@ public class MainActivity extends Activity {
                 name=name.replaceAll("[^\\p{L}\\p{N}._ -]","_");
                 if(name.length()>60)name=name.substring(name.length()-60);
                 if(name.startsWith("."))name="download"+name;
+                if(AdaptiveMedia.supports(url))name=name.replaceFirst("(?i)\\.(mpd|m3u8)$","")+".mp4";
             }
             Intent job=new Intent(this,DownloadService.class).putExtra("url",url).putExtra("name",name)
                 .putExtra("extraTrackers",extraTrackers&&Swarm.canAddTrackers(url))
@@ -289,6 +312,10 @@ public class MainActivity extends Activity {
             if(total>0)bar.setProgress((int)(100.0*done/total));
             put(row,bar,8);
             if(done>0)put(row,trend(job.rates),8);
+            if(job.task.bt&&!t.cancelled&&!job.sealed){
+                List<BtStream.Entry> playable=BtStream.list(job.task.id);
+                if(!playable.isEmpty())put(row,button("边下边播",true,v->chooseMedia(job.task.id,playable)),10);
+            }
             if(!t.cancelled&&!job.sealed)controls(row,"暂停",v->{job.stop(false);refresh();},v->job.stop(true));
         }
         for(SavedTask task:SavedTask.waiting(this)){
@@ -304,10 +331,24 @@ public class MainActivity extends Activity {
         for(int i=0;i<history.length();i++){
             JSONArray item=history.optJSONArray(i);
             String uri=item.optString(2);
-            LinearLayout row=card(item.optString(0),item.optString(1)+" · "+size(item.optLong(3))+(uri.isEmpty()?"":" · 点击打开"));
+            boolean playable=PlayerActivity.supports(item.optString(0))&&uri.startsWith("content:");
+            JSONArray tracks=item.optJSONArray(4);
+            LinearLayout row=card(item.optString(0),item.optString(1)+" · "+size(item.optLong(3))+
+                (uri.isEmpty()?"":playable?" · 点击播放":tracks!=null?" · 选集播放":" · 点击打开"));
             if(!uri.isEmpty())row.setOnClickListener(v->{
-                if(uri.equals("downloads"))open(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));
+                if(tracks!=null){
+                    String[] names=new String[tracks.length()];
+                    for(int k=0;k<names.length;k++)names[k]=tracks.optJSONArray(k).optString(0);
+                    new AlertDialog.Builder(this).setTitle("播放已下载文件").setItems(names,(d,k)->
+                        play(Uri.parse(tracks.optJSONArray(k).optString(1)),names[k]))
+                        .setNegativeButton("系统下载列表",(d,k)->open(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS))).show();
+                }else if(playable)play(Uri.parse(uri),item.optString(0));
+                else if(uri.equals("downloads"))open(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));
                 else open(new Intent(Intent.ACTION_VIEW,Uri.parse(uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            });
+            if(playable)row.setOnLongClickListener(v->{
+                open(new Intent(Intent.ACTION_VIEW,Uri.parse(uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                return true;
             });
         }
         if(list.getChildCount()==0)put(list,text("暂无下载任务",15,GREY),12);

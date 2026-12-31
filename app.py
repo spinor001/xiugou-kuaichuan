@@ -1,4 +1,5 @@
 import base64
+import importlib.util
 import json
 import os
 import re
@@ -23,6 +24,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from bt_bootstrap import ROUTERS, TRACKERS
 from bt_catalog import inspect_torrent, magnet_file, MAX_TORRENT
+from bt_proxy import ProxyStream
+import media_player
 from x_download import POST, direct
 
 METADATA_SECONDS = 180
@@ -34,6 +37,16 @@ lock = threading.RLock()
 jobs = {}
 running = {}
 closing = False
+player = media_player.Player()
+
+
+def bt_python():
+    if os.getenv("XG_BT_PYTHON"):
+        return os.environ["XG_BT_PYTHON"]
+    if importlib.util.find_spec("libtorrent") is not None:
+        return sys.executable
+    private = ROOT / ".deps/bt-python/bin/python"
+    return str(private) if private.is_file() else None
 
 
 def load():
@@ -43,6 +56,10 @@ def load():
         for j in json.loads((DATA / "jobs.json").read_text()):
             if j["state"] in ("active", "stopping", "queued"):
                 j.update(state="paused", speed=0, peers=0)
+            if j["state"] == "finished" and "playable" not in j:
+                # Migrate legacy single-file jobs without walking the entire library.
+                if (DEST / j["id"] / Path(j["name"]).name).is_file() and j.get("files", 0) <= 1:
+                    j["playable"] = Path(j["name"]).suffix.lower() in media_player.MEDIA
             jobs[j["id"]] = j
 
 
@@ -151,6 +168,21 @@ def command(j, folder):
     if Path("/etc/ssl/certs/ca-certificates.crt").exists():
         args.append("--ca-certificate=/etc/ssl/certs/ca-certificates.crt")
     if j["kind"] == "BT":
+        if j.get("stream") and not j.get("catalog"):
+            python = bt_python()
+            if not python:
+                raise ValueError("未安装 libtorrent，请安装边下边播依赖，或取消勾选边下边播后新建任务")
+            options = [python, str(ROOT / "bt_stream.py"), "--torrent", str(torrent_path(j, folder)),
+                       "--catalog", str(catalog_path(j))]
+            if j.get("selected"):
+                options += ["--select", ",".join(map(str, j["selected"]))]
+            if j.get("magnet"):
+                options += ["--magnet", j["url"]]
+                if j.get("extra") and trackerless(j["url"]):
+                    options.append("--extra")
+            return options
+        if j.get("catalog") and j.get("magnet") and j.get("cached"):
+            return [str(ARIA2C), "--no-conf", "--show-files", str(torrent_path(j, folder))]
         if j.get("catalog") and not j.get("magnet"):
             return [sys.executable, str(ROOT / "bt_catalog.py"), j["url"], str(torrent_path(j, folder))]
         args.extend(["--check-integrity=true", "--bt-hash-check-seed=false", "--bt-max-peers=128",
@@ -173,9 +205,12 @@ def command(j, folder):
     return args + ["--", j["url"]]
 
 
-def progress(j, line):
-    if line.startswith("DOGHTTP "):
-        data = json.loads(line[8:])
+def progress(j, line, proc=None):
+    if line.startswith(("DOGHTTP ", "DOGBT ")):
+        data = json.loads(line.split(" ", 1)[1])
+        if line.startswith("DOGBT ") and j.get("stream") and proc is not None and data.get("base"):
+            # Only the live process holds the worker's private endpoint.
+            proc.bt_base = data["base"]
         for key in ("done", "size", "speed", "peers", "retries", "limit", "phase", "error", "name"):
             if key in data and (key != "name" or data[key]):
                 j[key] = data[key]
@@ -237,7 +272,7 @@ def monitor(j, proc, folder):
             if not j.get("magnet") and ("errorCode=" in line or "ERROR:" in line or "Exception:" in line):
                 error = line.strip()[-300:]
             with lock:
-                progress(j, line)
+                progress(j, line, proc)
                 j["peak"] = max(j["peak"], j["speed"])
                 if j.get("metadata"):
                     j["saw_peer"] |= j["peers"] > 0
@@ -267,19 +302,24 @@ def monitor(j, proc, folder):
             j.update(state="paused")
         elif items:
             j.update(state="selecting" if j.get("choose") else "queued", metadata=False, catalog=False,
-                     catalog_ready=True, size=sum(f["size"] for f in items), done=0, files=len(items))
+                     catalog_ready=True, size=sum(f["size"] for f in items), done=0, files=len(items),
+                     has_media=any(Path(f["name"]).suffix.lower() in media_player.MEDIA for f in items))
         elif expired or (rc == 0 and j.get("metadata")):
             j.update(state="failed", error=metadata_hint(j))
         elif rc == 0:
             cached = torrent_path(j, folder) if j.get("magnet") else None
-            files = [f for f in folder.rglob("*") if f.is_file() and f.name != ".dht" and f != cached
+            files = [f for f in folder.rglob("*") if f.is_file() and not f.is_symlink() and f.name != ".dht" and f != cached
                      and f.relative_to(folder).parts[0] != ".xg-parts"
+                     and not (j.get("stream") and f.name.startswith(".") and f.name.endswith(".parts"))
                      and not (j["kind"] == "BT" and f.suffix == ".aria2")]
             size = sum(f.stat().st_size for f in files if f.exists())
-            if j.get("selected"):
+            if j.get("stream"):
+                size = j["size"]
+            elif j.get("selected"):
                 # Unselected files may contain bytes from overlapping BT pieces.
                 size = j["selected_size"]
-            j.update(state="finished", done=size, size=size)
+            j.update(state="finished", done=size, size=size,
+                     playable=any(f.suffix.lower() in media_player.MEDIA for f in files))
             if len(files) == 1:
                 j["name"] = files[0].name
         else:
@@ -305,7 +345,7 @@ def schedule():
             if j["kind"] == "BT":
                 magnet = urlsplit(j["url"]).scheme == "magnet"
                 cached = torrent_path(j, folder).is_file()
-                catalog = not j.get("catalog_ready") and (not magnet or j.get("choose", False))
+                catalog = not j.get("catalog_ready") and (not magnet or j.get("choose", False) or j.get("stream", False))
                 j.update(magnet=magnet, metadata=magnet and not cached, dht="checking", saw_peer=False,
                          catalog=catalog, cached=cached)
                 if not catalog and j["size"] and max(0, j["size"] - j["done"]) > shutil.disk_usage(folder).free:
@@ -337,6 +377,94 @@ def pause(j):
             pass
 
 
+def media_path(folder, name):
+    # Resolve only app-owned files. A browser cannot pass in a path or URL.
+    rel = Path(name)
+    if (not rel.parts or rel.is_absolute() or '..' in rel.parts or rel.parts[0] == '.xg-parts'
+            or rel.suffix.lower() not in media_player.MEDIA or folder.is_symlink()):
+        raise ValueError("无效的媒体路径")
+    target = folder
+    for part in rel.parts:
+        target = target / part
+        if target.is_symlink():
+            raise ValueError("不支持符号链接")
+    return target
+
+
+def media_files(j, live=False):
+    folder = DEST / j["id"]
+    if folder.is_symlink():
+        raise ValueError("不支持符号链接")
+    if not live and j["state"] != "finished":
+        raise ValueError("请等待 BT 文件列表就绪，或在下载完成后播放")
+    if j.get("catalog_ready") and catalog_path(j).is_file():
+        files = json.loads(catalog_path(j).read_text())
+    else:
+        files = [dict(index=i, name=str(path.relative_to(folder)), size=path.stat().st_size)
+                 for i, path in enumerate(sorted(folder.rglob("*")), 1)
+                 if not path.is_symlink() and path.is_file() and path.suffix.lower() in media_player.MEDIA]
+    selected = set(j.get("selected", []))
+    result = []
+    for f in files:
+        if selected and f["index"] not in selected or f["size"] <= 0:
+            continue
+        try:
+            path = media_path(folder, f["name"])
+            if live or path.is_file() and path.stat().st_size == f["size"]:
+                result.append(f)
+        except (OSError, ValueError):
+            continue
+    if not result:
+        raise ValueError("没有找到可播放的音视频，请检查文件是否被移动")
+    return result
+
+
+def playback(body, host):
+    op = body["op"]
+    if op == "player":
+        return player.status()
+    if op == "control":
+        return player.command(body["session"], body["key"], body.get("value"))
+    if op == "local":
+        path = media_player.pick()
+        return player.open(path.name, path=path) if path else {}
+    with lock:
+        j = jobs[body["id"]]
+        proc = running.get(j["id"])
+        live = j["state"] == "active" and j.get("stream") and getattr(proc, "bt_base", None)
+        snapshot = j.copy()
+    # Large torrent catalogs and directory scans must not stall other jobs.
+    files = media_files(snapshot, bool(live))
+    with lock:
+        if jobs.get(j["id"]) is not j or (j["state"] != "finished" and
+                (j["state"] != "active" or running.get(j["id"]) is not proc)):
+            raise ValueError("下载任务已变更，请刷新")
+        if op == "media":
+            return {"files": files}
+        if op != "play" or type(body["index"]) is not int:
+            raise ValueError("请选择有效的媒体文件")
+        entry = next((f for f in files if f["index"] == body["index"]), None)
+        if not entry:
+            raise ValueError("无法播放此文件")
+        folder = DEST / j["id"]
+        path = media_path(folder, entry["name"])
+        finished = j["state"] == "finished"
+    if finished:
+        return player.open(entry["name"], path=path)
+
+    def source():
+        with lock:
+            if jobs.get(j["id"]) is j:
+                if j["state"] == "active" and running.get(j["id"]) is proc:
+                    return proc.bt_base
+                if j["state"] == "finished":
+                    return media_path(folder, entry["name"])
+            raise OSError("任务已停止")
+
+    stream = ProxyStream(entry["index"], entry["name"], entry["size"], source)
+    return player.open(entry["name"], stream=stream, host=host)
+
+
 def action(body):
     op = body["op"]
     if op in ("files", "select"):
@@ -352,25 +480,29 @@ def action(body):
             raise ValueError("请至少选择一个有效文件")
         selected = sorted(set(selected))
         size = sum(files[i-1]["size"] for i in selected)
-        j.update(selected=selected, selected_size=size, size=size, state="queued", error="")
+        j.update(selected=selected, selected_size=size, size=size, state="queued", error="",
+                 has_media=any(Path(files[i-1]["name"]).suffix.lower() in media_player.MEDIA for i in selected))
         schedule()
         return {}
     if op == "list":
         items = []
         for j in jobs.values():
             item = {k:v for k,v in j.items() if k != "url"}
+            if j["state"] == "active" and j.get("stream") and getattr(running.get(j["id"]), "bt_base", None):
+                item["playable"] = j.get("has_media", True)
             if j["state"] == "active" and j.get("metadata"):
                 item["waiting"] = int(time.monotonic() - j["started"])
                 if item["waiting"] >= 20:
                     item["hint"] = metadata_hint(j)
             items.append(item)
-        return dict(jobs=items, path=str(DEST))
+        return dict(jobs=items, path=str(DEST), streaming=bool(bt_python()))
     if op == "torrent":
         data = base64.b64decode(body["content"], validate=True)
         if not 0 < len(data) <= MAX_TORRENT:
             raise ValueError("请选择不超过 8 MiB 的种子")
         j = new_job("local:torrent", "本地 BT 种子", "BT", body["count"])
         j["choose"] = body.get("choose", True) is True
+        j["stream"] = body.get("stream") is True
         torrent_path(j, DEST / j["id"]).write_bytes(data)
         jobs[j["id"]] = j
         batch = [j]
@@ -388,6 +520,7 @@ def action(body):
                 j["gif"] = body.get("gif", True) is True
             if j["kind"] == "BT":
                 j["choose"] = body.get("choose") is True
+                j["stream"] = body.get("stream") is True
             jobs[j["id"]] = j
     elif op == "open":
         folder = DEST / jobs[body["id"]]["id"] if body.get("id") else DEST
@@ -422,8 +555,17 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def do_HEAD(self):
+        if self.headers.get("Host") == self.server.host:
+            stream = player.lookup(self.path)
+            if stream:
+                return stream.serve(self)
+        self.send_error(404)
+
     def do_GET(self):
-        if self.headers.get("Host") != self.server.host or self.path != "/":
+        if self.path != "/":
+            return self.do_HEAD()
+        if self.headers.get("Host") != self.server.host:
             return self.send_error(404)
         self.reply((ROOT / "index.html").read_text().replace("__TOKEN__", TOKEN), mime="text/html")
 
@@ -435,8 +577,12 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < n <= 12 * 1024 * 1024:
                 raise ValueError("请求过大")
             body = json.loads(self.rfile.read(n))
-            with lock:
-                result = json.dumps(action(body))
+            if body["op"] in ("media", "play", "control", "player", "local"):
+                # IPC, native file pickers and player launch never block the download queue.
+                result = json.dumps(playback(body, self.server.host))
+            else:
+                with lock:
+                    result = json.dumps(action(body))
         except (KeyError, ValueError, TypeError, AttributeError, OSError) as exc:
             return self.reply(dict(error=str(exc)), 400)
         self.reply(result)
@@ -458,6 +604,7 @@ if __name__ == "__main__":
     try:
         server.serve_forever()
     except KeyboardInterrupt:
+        player.stop()
         with lock:
             closing = True
             for job in jobs.values():

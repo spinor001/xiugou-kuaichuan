@@ -44,6 +44,13 @@ public final class XMediaTest {
         check(XMedia.direct("https://video.twimg.com@localhost/a.mp4")==null);
         check(XMedia.direct(gif).animated);
         check(XMedia.direct(image+"?name=orig")!=null);
+        String hls="https://video.twimg.com/ext_tw_video/clip.m3u8?token=sample";
+        all.getJSONObject(2).getJSONArray("variants").put(new JSONObject().put("url",hls));
+        List<String> fallbacks=XMedia.parse(post(raw+"/video/3"),root).get(0).urls;
+        check(fallbacks.get(0).equals(mp4)&&fallbacks.get(fallbacks.size()-1).equals(hls));
+        check(!XMedia.playlist("https://video.twimg.com.localhost/test.m3u8"));
+        check(!XMedia.playlist("http://video.twimg.com/test.m3u8"));
+        check(!XMedia.playlist("https://video.twimg.com@localhost/test.m3u8"));
         File tmp=File.createTempFile("sample",".bin");
         try{
             String[][] signatures={{"\u00ff\u00d8\u00ff",".jpg"},{"\u0089PNG\r\n\032\n",".png"},

@@ -54,9 +54,9 @@ class Magnet(unittest.TestCase):
             with self.assertRaises(ValueError):
                 app.action(dict(op='add', urls=self.uri+suffix, mode='auto', count=8, extra=True))
 
-    def run_job(self, endpoint, extra=False, choose=False):
+    def run_job(self, endpoint, extra=False, choose=False, stream=False):
         with app.lock, patch.object(app,'ROUTERS',(endpoint,)):
-            app.action(dict(op='add', urls=self.uri, mode='auto', count=8, extra=extra, choose=choose))
+            app.action(dict(op='add', urls=self.uri, mode='auto', count=8, extra=extra, choose=choose, stream=stream))
             job = next(iter(app.jobs.values()))
         deadline = time.monotonic()+60
         while job['state'] in ('active','stopping') and time.monotonic()<deadline:
@@ -98,7 +98,14 @@ class Magnet(unittest.TestCase):
     def test_cache_metadata_and_select(self):
         self.tracker_download(True)
 
-    def tracker_download(self, choose):
+    def test_magnet_metadata_to_stream_worker(self):
+        # Use an explicit loopback tracker for both engines. No public DHT or fallback tracker.
+        self.info[b'private'] = 1
+        self.digest = hashlib.sha1(bencode(self.info)).digest()
+        self.uri = 'magnet:?xt=urn:btih:' + self.digest.hex()
+        self.tracker_download(False, stream=True)
+
+    def tracker_download(self, choose, stream=False):
         peer = self.start_seed()
         requests = []
 
@@ -120,7 +127,9 @@ class Magnet(unittest.TestCase):
                 local = 'http://127.0.0.1:%d/announce' % server.server_port
                 with patch.object(app,'TRACKERS',(local,)):
                     endpoint = '127.0.0.1:%d'%silent.getsockname()[1]
-                    job = self.run_job(endpoint, extra=True, choose=choose)
+                    if stream:
+                        self.uri += '&tr='+local
+                    job = self.run_job(endpoint, extra=not stream, choose=choose, stream=stream)
                     if choose:
                         self.assertEqual(job['state'], 'selecting', job)
                         self.assertFalse((app.DEST/job['id']/'test.bin').exists())
@@ -134,7 +143,12 @@ class Magnet(unittest.TestCase):
                 server.shutdown()
         self.assertTrue(any(b'info_hash=' + self.digest in path for path in requests))
         self.assertEqual(job['state'],'finished',job)
-        self.assertEqual(job['dht'],'timeout')
+        if stream:
+            self.assertTrue(job['catalog_ready'] and job['stream'])
+            self.assertTrue(job['cached'])
+            self.assertFalse(job.get('extra'))
+        else:
+            self.assertEqual(job['dht'],'timeout')
         self.assertEqual((app.DEST/job['id']/'test.bin').read_bytes(),self.content)
 
     def test_no_trackers_no_peer_hints(self):

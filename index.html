@@ -22,9 +22,67 @@ dialog::backdrop{background:#18243b70}#files{max-height:49vh;overflow:auto;margi
 .trend{color:#2558dc;display:block;width:120px;height:30px}.opt{margin-top:14px}
 .primary:disabled{background:#96a6c8;cursor:default}
 @media(max-width:600px){main{margin:20px auto}section,article{padding:15px}.primary{width:100%}.group{gap:7px}select,button{padding:8px}h1{font-size:21px}}
+#deck{background:#142442;color:#f4f7ff;border-color:#1c3156}
+#deck[hidden],.panel[hidden]{display:none}
+#deck button,#deck input[type=number],#deck select{background:#22395f;color:white;border:1px solid #3c5377;border-radius:9px;padding:8px 11px;max-width:100%}
+#deck button:hover,#deck [aria-expanded=true],#deck #toggle{background:#3269eb;border-color:#5283f4}
+#deck .tag{color:#c8dcff;background:#2e4770}
+#deck small,#loading{color:#b5c9ea;font-size:13px}
+#loading{margin-top:14px}
+#deck input{accent-color:#79b3ff;cursor:pointer}
+#deck input[type=number]{width:90px}
+#deck output{font-variant-numeric:tabular-nums;min-width:28px}
+.scrub{display:flex;align-items:center;gap:12px;margin:16px 0;font-variant-numeric:tabular-nums;font-size:14px}
+#seek{flex:1;min-width:0;height:24px}
+.panel{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:16px;border-top:1px solid #374f72;padding-top:14px}
+.panel label{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:14px;max-width:100%}
+#mediaOptions{max-height:58vh;overflow:auto;margin-top:14px}
+#mediaOptions button{display:block;text-align:left;overflow-wrap:anywhere;width:100%;margin:6px 0}
+[data-op=play]{background:#e9f0ff;border-color:#d8e6ff;color:#204fcb;font-weight:600}
+@media(max-width:600px){#deck button,#deck select{padding:8px}#deck .group{gap:5px}}
 </style>
 <main>
-<header><div class="group"><svg width="46" height="46" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="14" fill="#285bea"/><path fill="white" d="M8 26L11 10Q12 7 21 15H27Q36 7 37 10L40 26Q41 39 24 39T8 26"/><g fill="#173981"><circle cx="17" cy="24" r="2"/><circle cx="31" cy="24" r="2"/><path d="M20 28Q24 26 28 28L24 32Z"/></g><path d="M22 33Q24 40 26 33" fill="#fa8294"/></svg><h1>修狗快传</h1></div><div><small>总下载速度　</small><strong id="speed">0 B/s</strong></div></header>
+<header><div class="group"><svg width="46" height="46" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="14" fill="#285bea"/><path fill="white" d="M8 26L11 10Q12 7 21 15H27Q36 7 37 10L40 26Q41 39 24 39T8 26"/><g fill="#173981"><circle cx="17" cy="24" r="2"/><circle cx="31" cy="24" r="2"/><path d="M20 28Q24 26 28 28L24 32Z"/></g><path d="M22 33Q24 40 26 33" fill="#fa8294"/></svg><h1>修狗快传</h1></div><div class="group"><button data-op="local">播放本地文件</button><small>总下载速度</small><strong id="speed">0 B/s</strong></div></header>
+<section id="deck" aria-label="mpv 播放控制" hidden>
+ <div class="row">
+  <div class="group"><span class="tag" id="playingMode">mpv</span><b id="playingTitle"></b></div>
+  <div class="group"><button data-control="fullscreen">全屏</button><button data-control="stop">结束播放</button></div>
+ </div>
+ <div class="scrub"><span id="pos">00:00</span><input type="range" id="seek" aria-label="播放进度" value="0" min="0" max="1" step="0.1"><span id="duration">--:--</span></div>
+ <div class="row">
+  <div class="group">
+   <button data-skip="-10">−10 秒</button><button id="toggle" data-control="pause">暂停</button><button data-skip="10">+10 秒</button>
+   <select aria-label="播放速度" data-value="speed"><option value=".5">0.5×</option><option value=".75">0.75×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option><option value="3">3×</option><option value="4">4×</option></select>
+  </div>
+  <div class="group" id="tools">
+   <button data-panel="subtitle" aria-expanded="false">字幕</button>
+   <button data-panel="sound" aria-expanded="false">声音</button>
+   <button data-panel="picture" aria-expanded="false">画面</button>
+  </div>
+ </div>
+ <div class="panel" id="subtitle" hidden>
+  <label>主字幕<select data-value="sid"></select></label>
+  <label>第二字幕<select data-value="secondary-sid"></select></label>
+  <button data-control="subtitle">加载本地字幕</button>
+  <label>延迟（秒）<input type="number" min="-60" max="60" step="0.1" data-value="sub-delay"></label>
+  <label>字幕缩放<input type="number" min="0.25" max="4" step="0.05" data-value="sub-scale"></label>
+ </div>
+ <div class="panel" id="sound" hidden>
+  <label>音轨<select data-value="aid"></select></label>
+  <label>音量<input data-value="volume" type="range" min="0" max="100" step="1"><output></output></label>
+  <button data-control="mute" id="mute">静音</button>
+  <label>声音延迟（秒）<input type="number" min="-10" max="10" step="0.05" data-value="audio-delay"></label>
+ </div>
+ <div class="panel" id="picture" hidden>
+  <label>亮度<input data-value="brightness" type="range" min="-100" max="100"><output></output></label>
+  <label>对比度<input data-value="contrast" type="range" min="-100" max="100"><output></output></label>
+  <label>饱和度<input data-value="saturation" type="range" min="-100" max="100"><output></output></label>
+  <button id="restore">还原画面</button>
+ </div>
+ <p id="loading"></p>
+ <small>画面在 mpv 窗口中显示。窗口会加载本机的脚本和快捷键。</small>
+</section>
+
 <section>
 <div class="row"><h2>新建下载</h2><small>HTTP(S) · FTP · 磁力 · BT · HLS · DASH · X</small></div>
 <textarea id="links" aria-label="下载链接" placeholder="粘贴文件直链或 X 帖子链接，每行一个。其他视频站点请选择「视频网页」"></textarea>
@@ -40,6 +98,7 @@ dialog::backdrop{background:#18243b70}#files{max-height:49vh;overflow:auto;margi
 <div class="group opt">
 <button id="pick">选择本地种子</button><input id="torrent" hidden type="file" accept=".torrent,application/x-bittorrent">
 <label><input type="checkbox" id="choose"> BT 下载前先选文件</label>
+<label><input type="checkbox" id="stream" checked> BT 边下边播</label>
 <small>直链会按网速调节并发，BT 速度取决于在线节点。</small>
 </div>
 </section>
@@ -53,6 +112,10 @@ dialog::backdrop{background:#18243b70}#files{max-height:49vh;overflow:auto;margi
 <div class="row opt"><label><input type="checkbox" id="all" checked> 全选</label><small id="free"></small></div>
 <div id="files"></div><div class="row"><small id="chosen"></small><button class="primary" id="select">下载所选文件</button></div>
 <p class="error" id="fileError"></p>
+</dialog>
+<dialog id="mediaList" aria-labelledby="mediaTitle">
+<div class="row"><h2 id="mediaTitle">选择要播放的文件</h2><button id="closeMedia">取消</button></div>
+<div id="mediaOptions"></div>
 </dialog>
 <div id="notice" hidden role="alert"></div>
 <script>
@@ -90,6 +153,7 @@ function card(j){
  if(['queued','active'].includes(j.state))buttons=action('pause','暂停')
  if(['failed','paused'].includes(j.state))buttons=action('resume',j.state==='failed'?'重试':'继续')
  if(j.state==='finished')buttons=action('open','打开目录')
+ if((j.state==='finished'&&j.playable!==false)||(j.state==='active'&&j.playable))buttons=action('play',j.state==='finished'?'播放':'边下边播')+buttons
  if(j.state==='selecting')buttons=action('files','选择文件')
  if(['finished','paused','failed','selecting'].includes(j.state))buttons+=action('remove','移除记录')
  let detail=labels[j.state]
@@ -125,7 +189,9 @@ async function api(body){
 }
 async function refresh(){
  try{
- const {jobs,path}=await api({op:'list'})
+ const {jobs,path,streaming}=await api({op:'list'})
+ $('stream').disabled=!streaming
+ if(!streaming){$('stream').checked=false;$('stream').parentElement.title='需安装 libtorrent'}
  $('speed').textContent=bytes(jobs.reduce((n,j)=>n+j.speed,0))+'/s'
  $('total').textContent=jobs.length
  $('path').textContent=path
@@ -143,7 +209,7 @@ $('torrent').onchange=async()=>{
   const bytes=new Uint8Array(await file.arrayBuffer())
   let raw=''
   for(let i=0;i<bytes.length;i+=32768)raw+=String.fromCharCode(...bytes.subarray(i,i+32768))
-  await api({op:'torrent',content:btoa(raw),count:+$('count').value,choose:$('choose').checked})
+  await api({op:'torrent',content:btoa(raw),count:+$('count').value,choose:$('choose').checked,stream:$('stream').checked})
   await refresh()
  }catch(e){notify(e.message)}
 }
@@ -182,11 +248,122 @@ document.addEventListener('click',async e=>{
  if(!op)return
  e.target.disabled=true
  try{
+ if(op==='play'){await chooseMedia(id);return}
  if(op==='files'){await showFiles(id);return}
- await api({op,id,...(op==='add'?{urls:$('links').value,count:+$('count').value,mode:$('mode').value,gif:$('gif').checked,choose:$('choose').checked,extra:!$('privacy').hidden&&$('extra').checked}:{})})
+ await api({op,id,...(op==='add'?{urls:$('links').value,count:+$('count').value,mode:$('mode').value,gif:$('gif').checked,choose:$('choose').checked,stream:$('stream').checked,extra:!$('privacy').hidden&&$('extra').checked}:{})})
+ if(op==='local')await playerState()
  if(op==='add'){$('links').value='';checkLink()}
  await refresh()
  }catch(err){notify(err.message)}finally{e.target.disabled=false}
 })
+let playing=null,polling=false,dragging=false,lastPlayerError=''
+const stamp=n=>{n=Math.floor(Math.max(0,n||0));const pad=x=>String(x).padStart(2,'0');return (n>=3600?Math.floor(n/3600)+':':'')+pad(Math.floor(n/60)%60)+':'+pad(n%60)}
+async function playMedia(id,index){
+ $('mediaList').close()
+ await api({op:'play',id,index})
+ await playerState()
+ $('deck').scrollIntoView({behavior:'smooth',block:'nearest'})
+}
+async function chooseMedia(id){
+ const {files}=await api({op:'media',id})
+ if(files.length===1)return playMedia(id,files[0].index)
+ const list=$('mediaOptions')
+ list.replaceChildren()
+ for(const f of files){
+  const b=document.createElement('button')
+  b.textContent=f.name+'　·　'+bytes(f.size)
+  b.onclick=()=>playMedia(id,f.index).catch(e=>notify(e.message))
+  list.append(b)
+ }
+ $('mediaList').showModal()
+}
+function setValues(now){
+ const tracks=now['track-list']||[]
+ for(const el of $('deck').querySelectorAll('[data-value]')){
+  const k=el.dataset.value
+  if(document.activeElement===el)continue
+  if(['sid','secondary-sid','aid'].includes(k)){
+   const list=tracks.filter(t=>t.type===(k==='aid'?'audio':'sub'))
+   const key=JSON.stringify(list)
+   if(el.dataset.tracks!==key){
+    el.replaceChildren(new Option('关闭','no'))
+    for(const t of list)el.add(new Option(t.id+' · '+(t.title||t.lang||t.codec||'轨道'),t.id))
+    el.dataset.tracks=key
+   }
+   el.value=now[k]||'no'
+  }else if(k==='speed'){
+   const opt=Array.from(el.options).find(o=>Number(o.value)===now.speed)
+   if(opt)el.value=opt.value
+  }else if(k in now){
+   el.value=Number(now[k].toFixed(2))
+   if(el.nextElementSibling)el.nextElementSibling.value=el.value
+  }
+ }
+}
+async function playerState(){
+ if(polling)return
+ polling=true
+ try{
+  const s=await api({op:'player'})
+  $('deck').hidden=!s.active
+  if(!s.active){
+   if(s.message&&lastPlayerError!==s.message)notify(s.message)
+   lastPlayerError=s.message;playing=null;return
+  }
+  lastPlayerError=''
+  if(!playing||playing.id!==s.id){dragging=false;$('seek').value=0}
+  playing=s
+  $('playingTitle').textContent=s.name
+  $('playingMode').textContent=s.stream?'BT 边下边播':'mpv 播放器'
+  $('toggle').textContent=s['eof-reached']?'重播':s.pause?'播放':'暂停'
+  $('mute').textContent=s.mute?'取消静音':'静音'
+  if(!dragging){
+   $('pos').textContent=stamp(s['time-pos'])
+   $('duration').textContent=s.duration?stamp(s.duration):'--:--'
+   $('seek').max=s.duration||1
+   $('seek').value=s['time-pos']||0
+   $('seek').disabled=!s.seekable||!s.duration
+  }
+  $('loading').textContent=s.message||(s['paused-for-cache']?'正在缓冲，等待可用分块…':s.stream?'拖动进度条会优先下载目标片段 · 已缓冲 '+(s['demuxer-cache-duration']||0).toFixed(1)+' 秒':'')
+  setValues(s)
+ }catch(e){notify(e.message)}finally{polling=false}
+}
+async function control(key,value){
+ if(!playing)return
+ try{
+  await api({op:'control',session:playing.id,key,value})
+  await playerState()
+ }catch(e){notify(e.message)}
+}
+$('deck').addEventListener('click',async e=>{
+ const {control:key,panel,skip}=e.target.dataset
+ if(!playing)return
+ if(panel){
+  for(const b of $('tools').querySelectorAll('[data-panel]')){
+   const box=$(b.dataset.panel)
+   box.hidden=b!==e.target||!box.hidden
+   b.setAttribute('aria-expanded',String(!box.hidden))
+  }
+ }else if(skip){
+  await control('seek',Math.max(0,Math.min(playing.duration||0,(playing['time-pos']||0)+Number(skip))))
+ }else if(key==='pause'&&playing['eof-reached']){
+  await control('seek',0)
+  if(playing?.pause)await control('pause')
+ }else if(key)await control(key)
+})
+$('restore').onclick=async()=>{for(const k of ['brightness','contrast','saturation'])await control(k,0)}
+for(const el of $('deck').querySelectorAll('[data-value]')){
+ el.onchange=()=>{
+  if(!el.checkValidity()||el.value===''){notify('请检查输入值');return}
+  control(el.dataset.value,el.value==='no'?'no':Number(el.value))
+ }
+ if(el.type==='range')el.oninput=()=>{el.nextElementSibling.value=el.value}
+}
+$('seek').oninput=e=>{dragging=true;$('pos').textContent=stamp(+e.target.value)}
+$('seek').onchange=async e=>{await control('seek',+e.target.value);dragging=false}
+$('seek').onpointercancel=()=>{dragging=false}
+$('seek').onblur=()=>{dragging=false}
+$('closeMedia').onclick=()=>$('mediaList').close()
+playerState();setInterval(playerState,1000)
 refresh();setInterval(refresh,1000)
 </script></html>

@@ -39,6 +39,7 @@ public class DownloadService extends Service {
         final DownloadService owner;
         final Runnable runner;
         volatile String name;
+        final JSONArray media=new JSONArray();
         volatile boolean pause,discard,sealed;
         final long[] rates=new long[24];
         long previous,stamp;
@@ -163,12 +164,16 @@ public class DownloadService extends Service {
                 File marker=new File(dir,item.stem+".published");
                 if(marker.exists())continue;
                 String ext=null;
-                String error="没有可用的图片或 MP4，流媒体请使用桌面版";
+                String error="没有可用的公开图片或视频";
                 for(String url:item.urls){
                     t.check();
                     try{
                         t.done.set(0); t.total=0;
-                        t.download(url,tmp,j.task.count);
+                        if(AdaptiveMedia.supports(url)){
+                            File work=new File(dir,item.stem+"-vod");
+                            if(!work.isDirectory()&&!work.mkdirs())throw new IOException("无法创建分片目录");
+                            AdaptiveMedia.download(t,url,work,tmp,j.task.count);
+                        }else t.download(url,tmp,j.task.count);
                         ext=XMedia.extension(tmp);
                         break;
                     }catch(IOException ex){t.check();error=safe(ex.getMessage());}
@@ -247,7 +252,7 @@ public class DownloadService extends Service {
                     main.post(()->task.releaseGrant(this));
                 }
                 if(!payload.isDirectory()&&!payload.mkdirs())throw new IOException("无法创建 BT 目录");
-                files=Swarm.download(j.tx,payload,source,cache,task.trackers,task.choose,task.selected);
+                files=Swarm.download(j.tx,payload,source,cache,task.trackers,task.choose,task.selected,task.id);
                 j.name=files.size()==1?files.get(0).getName():"BT · "+files.size()+" 个文件";
             }else{
                 Matcher m=MainActivity.POST.matcher(source);
@@ -259,7 +264,10 @@ public class DownloadService extends Service {
                     return;
                 }
                 File tmp=new File(dir,"download");
-                j.tx.download(source,tmp,task.count);
+                if(AdaptiveMedia.supports(source)){
+                    AdaptiveMedia.download(j.tx,source,dir,tmp,task.count);
+                    j.tx.total=tmp.length();j.tx.done.set(tmp.length());
+                }else j.tx.download(source,tmp,task.count);
                 files=Collections.singletonList(tmp);
             }
             j.tx.phase="保存到下载目录";
@@ -268,6 +276,9 @@ public class DownloadService extends Service {
                 String relative=task.bt?payload.toPath().relativize(file.toPath()).toString():j.name;
                 if(files.size()>1)relative="BT-"+task.id.substring(0,8)+"/"+relative;
                 save(file,relative,pending,j);
+                if(files.size()>1&&PlayerActivity.supports(relative))
+                    j.media.put(new JSONArray().put(payload.toPath().relativize(file.toPath()).toString())
+                        .put(pending.get(pending.size()-1).toString()));
             }
             j.beginPublication();
             ContentValues values=new ContentValues();values.put(MediaStore.MediaColumns.IS_PENDING,0);
@@ -287,6 +298,7 @@ public class DownloadService extends Service {
                 if(j.pause)result="已暂停";
                 if(j.discard)result="已取消";
             }
+            if(task.bt&&j.tx.cancelled)BtStream.stop(task.id);
             if(result.equals("已完成")||j.discard)clean(dir);
             String state=result,uri=link;
             main.post(()->finish(j,state,uri));
@@ -338,7 +350,9 @@ public class DownloadService extends Service {
         }else task.forget(this);
         if(state.equals("已完成")&&uri!=null){
             JSONArray old=history(this),items=new JSONArray();
-            items.put(new JSONArray().put(j.name).put(state).put(uri).put(j.tx.done.get()));
+            JSONArray entry=new JSONArray().put(j.name).put(state).put(uri).put(j.tx.done.get());
+            if(j.media.length()>0)entry.put(j.media);
+            items.put(entry);
             for(int i=0;i<Math.min(59,old.length());i++)items.put(old.opt(i));
             getSharedPreferences("jobs",0).edit().putString("history",items.toString()).apply();
         }

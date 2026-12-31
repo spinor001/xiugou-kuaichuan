@@ -1,0 +1,15 @@
+LibVLC for Android 3.7.8
+Copyright VideoLAN and the VLC authors
+Distributed under the GNU Lesser General Public License v2.1.
+See libvlc-LGPL-2.1.txt for the complete license.
+
+Android binding and unmodified shared libraries
+https://repo.maven.apache.org/maven2/org/videolan/android/libvlc-all/3.7.8/
+Sources and native build scripts, including pinned VLC revision
+https://code.videolan.org/videolan/libvlcjni/-/tree/0c32e70aff29b01a67f5c734f9f7fd72070bbe7b
+https://code.videolan.org/videolan/vlc/-/tree/84177b2273abc5c4300234e6e18b55a4d2dd5a03
+Native VLC changeset reported by the distributed library: 3.0.24-35-gc7935ca75c
+https://code.videolan.org/videolan/vlc/-/commit/c7935ca75c
+The native libraries are dynamically linked. To replace or debug them,
+use an ABI-compatible local AAR, update its digest in android/libvlc.sh
+and rebuild and sign your APK as described in the repository README.

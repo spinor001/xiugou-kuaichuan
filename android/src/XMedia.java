@@ -30,6 +30,13 @@ final class XMedia {
         }catch(Exception invalid){return false;}
     }
 
+    static boolean playlist(String raw){
+        if(!AdaptiveMedia.supports(raw))return false;
+        URI uri=URI.create(raw);
+        return "https".equalsIgnoreCase(uri.getScheme())&&"video.twimg.com".equalsIgnoreCase(uri.getHost())
+            &&uri.getPort()==-1&&uri.getUserInfo()==null;
+    }
+
     static String original(String raw){
         int q=raw.indexOf('?');
         String path=q<0?raw:raw.substring(0,q);
@@ -100,6 +107,7 @@ final class XMedia {
             if(cdn(raw,true)&&(!("video".equals(type)||gif)||raw.matches("(?i).*\\.gif(?:[?].*)?"))){
                 item.add(original(raw));item.add(raw);
             }else{
+                List<String> playlists=new ArrayList<>();
                 TreeMap<Long,String> ordered=new TreeMap<>(Collections.reverseOrder());
                 for(String field:new String[]{"variants","formats"}){
                     JSONArray options=entry.optJSONArray(field);
@@ -108,10 +116,13 @@ final class XMedia {
                         JSONObject opt=options.optJSONObject(j);
                         if(opt!=null&&cdn(opt.optString("url"),false))
                             ordered.put(opt.optLong("bitrate",0),opt.optString("url"));
+                        else if(opt!=null&&playlist(opt.optString("url")))playlists.add(opt.optString("url"));
                     }
                 }
                 for(String link:ordered.values())item.add(link);
                 if(cdn(raw,false))item.add(raw);
+                if(playlist(raw))item.add(raw);
+                for(String url:playlists)item.add(url);
             }
             items.add(item);
         }
