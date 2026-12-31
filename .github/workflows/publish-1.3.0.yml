@@ -1,0 +1,44 @@
+name: Publish v1.3.0
+on:
+  push:
+    branches: [android-v1.3.0]
+    paths: [.github/workflows/publish-1.3.0.yml]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify package and publish signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          sha256sum -c xiugou-1.3.0.apk.sha256
+          echo 'd0dbeb8c52fed04d62ff4f1fe592ad7976c6672fa91ba8cf5825968e51d4ab36  xiugou-1.3.0.apk' | sha256sum -c
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          ### Linux 与 Android
+
+          - HTTP(S) 直链和可分段的 X 媒体支持每个文件最高 128 路智能加速，按文件大小、吞吐与错误情况调整并发，可手动降低上限。
+          - 分块重试、暂停与重启续传、CRC32 断点检查、剩余空间检查、速度趋势与预计剩余时间。服务器不支持分段时使用单连接，缺少可靠版本标识或资源版本变更时重新下载。
+          - 支持 BT 文件选择、缓存磁链元数据、校验已有分片。桌面版新增本地种子导入。公共 Tracker 默认关闭，下载仍需可用节点。
+          - 自建限速测试源实测两端均可达到 128 个并发响应，公网速度因网络环境和服务器策略而异。
+
+          ### 安装
+
+          - Android 10 及以上安装 xiugou-1.3.0.apk。沿用原签名，可覆盖升级 v1.2.1，与独立包「修狗快传·媒体」可共存。
+          - Ubuntu amd64 使用 xiugou-kuaichuan-v1.3.0-amd64.deb。安装前可用同页的 SHA256SUMS-linux 校验。
+          NOTES
+          gh release create v1.3.0 xiugou-1.3.0.apk xiugou-1.3.0.apk.sha256 --target e53180514d6c2972313abfbf373bd22ca899d77e --latest --title '修狗快传 v1.3.0 · 128 路智能加速、断点续传与 BT 文件选择' --notes-file "$RUNNER_TEMP/notes.md"
+  linux:
+    needs: release
+    permissions:
+      contents: write
+    uses: spinor001/xiugou-kuaichuan/.github/workflows/linux-deb.yml@e53180514d6c2972313abfbf373bd22ca899d77e
+    with:
+      tag: v1.3.0
